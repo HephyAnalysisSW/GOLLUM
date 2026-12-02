@@ -13,3 +13,5 @@ launch*
 .vscode/
 *.pdf
 user/ricardo/claude/
+# Personal, machine-specific Claude Code instructions (see CLAUDE.md for shared ones)
+CLAUDE.local.md
