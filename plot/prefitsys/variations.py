@@ -4,7 +4,9 @@ variations = OrderedDict( {
     'nominal'      : {},
     'alphaS'       : {'remove_weight':None, 'weight_up': 'pdf_alphas_up', 'weight_down':'pdf_alphas_dn'}, 
     'ren'          : {'remove_weight':None, 'weight_up': 'scale_ren2p0_fac1p0', 'weight_down':'scale_ren0p5_fac1p0'}, 
+    'ren_nnlo'          : {'remove_weight': None, 'weight_up': 'NNLO_rw_SF_ren2p0_fac1p0', 'weight_down':'NNLO_rw_SF_ren0p5_fac1p0'}, 
     'fac'          : {'remove_weight':None, 'weight_up': 'scale_ren1p0_fac2p0', 'weight_down':'scale_ren1p0_fac0p5'}, 
+    'fac_nnlo'          : {'remove_weight': None, 'weight_up': 'NNLO_rw_SF_ren1p0_fac2p0', 'weight_down':'NNLO_rw_SF_ren1p0_fac0p5'},  
     'isr'          : {'remove_weight':None, 'weight_up': 'shower_isr2p0_fsr1p0', 'weight_down':'shower_isr0p5_fsr1p0'}, 
     'fsr'          : {'remove_weight':None, 'weight_up': 'shower_isr1p0_fsr2p0', 'weight_down':'shower_isr1p0_fsr0p5'}, 
 
@@ -77,6 +79,7 @@ variations = OrderedDict( {
 
 syst_groups = {
     'MODELING': [ 'alphaS', 'ren', 'fac', 'isr', 'fsr', 
+                 'ren_nnlo', 'fac_nnlo'
     ],
     'EXPERIMENTAL': [ 'Ele', 'Mu', 'btag_b', 'btag_l', 'l1pre', 'pu',
     ],

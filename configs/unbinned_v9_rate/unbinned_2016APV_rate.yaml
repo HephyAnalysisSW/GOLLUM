@@ -89,16 +89,16 @@ likelihood:
                   parameters: [nu_btag_l]
                 - id: Scales
                   type: pnn
-                  job: pnn_TTLep_pow_2016APV_scales
+                  job: pnn_TTLep_pow_2016APV_scales_nnlo
                   shape_only: true
-                  parameters: [nu_mu_ren, nu_mu_fac]
+                  parameters: [nu_mu_ren_nnlo, nu_mu_fac_nnlo]
                 - id: ShowerISR
                   type: pnn
-                  job: pnn_TTLep_pow_2016APV_showerISR
+                  job: pnn_TTLep_pow_2016APV_showerISR_quad
                   parameters: [nu_showerISR]
                 - id: ShowerFSR
                   type: pnn
-                  job: pnn_TTLep_pow_2016APV_showerFSR
+                  job: pnn_TTLep_pow_2016APV_showerFSR_quad
                   parameters: [nu_showerFSR]
                 - id: AlphaS
                   type: pnn
@@ -819,81 +819,67 @@ jobs:
       use_scaler: scaler_TTLep_pow_2016APV
       use_icp: icp_TTLep_pow_2016APV_BTag_l
 
-  - id: icp_TTLep_pow_2016APV_scales
+  - id: icp_TTLep_pow_2016APV_scales_nnlo
     type: icp
     region: SR_2016APV
-    parameters: [nu_mu_ren, nu_mu_fac]
-    combinations: [[nu_mu_ren], [nu_mu_fac], [nu_mu_ren, nu_mu_ren], [nu_mu_ren, 
-          nu_mu_fac], [nu_mu_fac, nu_mu_fac]]
+    parameters: [nu_mu_ren_nnlo, nu_mu_fac_nnlo]
+    combinations: [[nu_mu_ren_nnlo], [nu_mu_fac_nnlo], [nu_mu_ren_nnlo, nu_mu_ren_nnlo], [nu_mu_ren_nnlo, 
+          nu_mu_fac_nnlo], [nu_mu_fac_nnlo, nu_mu_fac_nnlo]]
     base_points:
     - coords: [-1.0, -1.0]
       loader: TTLep_pow_2016APV
-      addweights: ["scale_ren0p5_fac0p5"]
+      addweights: ["NNLO_rw_SF_ren0p5_fac0p5"]
     - coords: [-1.0, 0]
       loader: TTLep_pow_2016APV
-      addweights: ["scale_ren0p5_fac1p0"]
-    - coords: [-1.0, 1.0]
-      loader: TTLep_pow_2016APV
-      addweights: ["scale_ren0p5_fac2p0"]
+      addweights: ["NNLO_rw_SF_ren0p5_fac1p0"]
     - coords: [0, -1.0]
       loader: TTLep_pow_2016APV
-      addweights: ["scale_ren1p0_fac0p5"]
+      addweights: ["NNLO_rw_SF_ren1p0_fac0p5"]
     - coords: [0, 0]
       loader: TTLep_pow_2016APV
-      addweights: ["scale_ren1p0_fac1p0"]
       nominal: true
     - coords: [0, 1.0]
       loader: TTLep_pow_2016APV
-      addweights: ["scale_ren1p0_fac2p0"]
-    - coords: [1.0, -1.0]
-      loader: TTLep_pow_2016APV
-      addweights: ["scale_ren2p0_fac0p5"]
+      addweights: ["NNLO_rw_SF_ren1p0_fac2p0"]
     - coords: [1.0, 0]
       loader: TTLep_pow_2016APV
-      addweights: ["scale_ren2p0_fac1p0"]
+      addweights: ["NNLO_rw_SF_ren2p0_fac1p0"]
     - coords: [1.0, 1.0]
       loader: TTLep_pow_2016APV
-      addweights: ["scale_ren2p0_fac2p0"]
+      addweights: ["NNLO_rw_SF_ren2p0_fac2p0"]
   
     train_ratio: true
     output:
-      filename: icp_TTLep_pow_2016APV_scales.pkl
+      filename: icp_TTLep_pow_2016APV_scales_nnlo.pkl
 
-  - id: pnn_TTLep_pow_2016APV_scales
+  - id: pnn_TTLep_pow_2016APV_scales_nnlo
     type: pnn
     region: SR_2016APV
-    parameters: [nu_mu_ren, nu_mu_fac]
-    combinations: [[nu_mu_ren], [nu_mu_fac], [nu_mu_ren, nu_mu_ren], [nu_mu_ren, 
-          nu_mu_fac], [nu_mu_fac, nu_mu_fac]]
+    parameters: [nu_mu_ren_nnlo, nu_mu_fac_nnlo]
+    combinations: [[nu_mu_ren_nnlo], [nu_mu_fac_nnlo], [nu_mu_ren_nnlo, nu_mu_ren_nnlo], [nu_mu_ren_nnlo, 
+          nu_mu_fac_nnlo], [nu_mu_fac_nnlo, nu_mu_fac_nnlo]]
     base_points:
     - coords: [-1.0, -1.0]
       loader: TTLep_pow_2016APV
-      addweights: ["scale_ren0p5_fac0p5"]
+      addweights: ["NNLO_rw_SF_ren0p5_fac0p5"]
     - coords: [-1.0, 0]
       loader: TTLep_pow_2016APV
-      addweights: ["scale_ren0p5_fac1p0"]
-    - coords: [-1.0, 1.0]
-      loader: TTLep_pow_2016APV
-      addweights: ["scale_ren0p5_fac2p0"]
+      addweights: ["NNLO_rw_SF_ren0p5_fac1p0"]
     - coords: [0, -1.0]
       loader: TTLep_pow_2016APV
-      addweights: ["scale_ren1p0_fac0p5"]
+      addweights: ["NNLO_rw_SF_ren1p0_fac0p5"]
     - coords: [0, 0]
       loader: TTLep_pow_2016APV
-      addweights: ["scale_ren1p0_fac1p0"]
       nominal: true
     - coords: [0, 1.0]
       loader: TTLep_pow_2016APV
-      addweights: ["scale_ren1p0_fac2p0"]
-    - coords: [1.0, -1.0]
-      loader: TTLep_pow_2016APV
-      addweights: ["scale_ren2p0_fac0p5"]
+      addweights: ["NNLO_rw_SF_ren1p0_fac2p0"]
     - coords: [1.0, 0]
       loader: TTLep_pow_2016APV
-      addweights: ["scale_ren2p0_fac1p0"]
+      addweights: ["NNLO_rw_SF_ren2p0_fac1p0"]
     - coords: [1.0, 1.0]
       loader: TTLep_pow_2016APV
-      addweights: ["scale_ren2p0_fac2p0"]
+      addweights: ["NNLO_rw_SF_ren2p0_fac2p0"]
   
     model:
       hidden_layers:
@@ -910,13 +896,13 @@ jobs:
       rebin: 2
     extras:
       use_scaler: scaler_TTLep_pow_2016APV
-      use_icp: icp_TTLep_pow_2016APV_scales
+      use_icp: icp_TTLep_pow_2016APV_scales_nnlo
 
-  - id: icp_TTLep_pow_2016APV_showerISR
+  - id: icp_TTLep_pow_2016APV_showerISR_quad
     type: icp
     region: SR_2016APV
     parameters: [nu_showerISR]
-    combinations: [[nu_showerISR]]
+    combinations: [[nu_showerISR], [nu_showerISR, nu_showerISR]]
     base_points:
       - coords: [-1.0]
         loader: TTLep_pow_2016APV
@@ -930,13 +916,13 @@ jobs:
  
     train_ratio: true
     output:
-      filename: icp_TTLep_pow_2016APV_showerISR.pkl
+      filename: icp_TTLep_pow_2016APV_showerISR_quad.pkl
 
-  - id: pnn_TTLep_pow_2016APV_showerISR
+  - id: pnn_TTLep_pow_2016APV_showerISR_quad
     type: pnn
     region: SR_2016APV
     parameters: [nu_showerISR]
-    combinations: [[nu_showerISR]]
+    combinations: [[nu_showerISR], [nu_showerISR, nu_showerISR]]
     base_points:
       - coords: [-1.0]
         loader: TTLep_pow_2016APV
@@ -963,13 +949,13 @@ jobs:
       rebin: 2
     extras:
       use_scaler: scaler_TTLep_pow_2016APV
-      use_icp: icp_TTLep_pow_2016APV_showerISR
+      use_icp: icp_TTLep_pow_2016APV_showerISR_quad
 
-  - id: icp_TTLep_pow_2016APV_showerFSR
+  - id: icp_TTLep_pow_2016APV_showerFSR_quad
     type: icp
     region: SR_2016APV
     parameters: [nu_showerFSR]
-    combinations: [[nu_showerFSR]]
+    combinations: [[nu_showerFSR], [nu_showerFSR, nu_showerFSR]]
     base_points:
       - coords: [-1.0]
         loader: TTLep_pow_2016APV
@@ -983,13 +969,13 @@ jobs:
  
     train_ratio: true
     output:
-      filename: icp_TTLep_pow_2016APV_showerFSR.pkl
+      filename: icp_TTLep_pow_2016APV_showerFSR_quad.pkl
 
-  - id: pnn_TTLep_pow_2016APV_showerFSR
+  - id: pnn_TTLep_pow_2016APV_showerFSR_quad
     type: pnn
     region: SR_2016APV
     parameters: [nu_showerFSR]
-    combinations: [[nu_showerFSR]]
+    combinations: [[nu_showerFSR], [nu_showerFSR, nu_showerFSR]]
     base_points:
       - coords: [-1.0]
         loader: TTLep_pow_2016APV
@@ -1016,7 +1002,7 @@ jobs:
       rebin: 2
     extras:
       use_scaler: scaler_TTLep_pow_2016APV
-      use_icp: icp_TTLep_pow_2016APV_showerFSR
+      use_icp: icp_TTLep_pow_2016APV_showerFSR_quad
 
   - id: icp_TTLep_pow_2016APV_alphaS
     type: icp

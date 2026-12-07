@@ -58,7 +58,7 @@ from data.samples_RunII import BASE_DIRECTORY
 base = str(BASE_DIRECTORY)
 
 eras = ["2016", "2016APV", "2017", "2018"]
-processes = ["TTLep_pow", "SingleTop", "TTSemi_pow", "DrellYan"]
+processes = ["TTLep_pow", "SingleTop", "TTSemi_pow", "DrellYan_LO_HTbinned"]
 
 if args.processes:
     processes = args.processes
