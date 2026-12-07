@@ -42,7 +42,9 @@ import sys
 sys.path.insert(0, '..')
 
 from fit.Modeling import ModelParameter, Hypothesis, Rotated
-import common.helpers as helpers 
+from ML.Calibration.binned_calibration import apply_binned_calibration
+import common.helpers as helpers
+from data.UIDSplitter import uid_split_interval
  
 # ---- Likelihood wiring + model parameter scaffolding -----------------------
 
@@ -127,6 +129,11 @@ def load_likelihood(cfg):
                     poi['predictor'] = _predictor_from_job(bit_job)
                     if poi['predictor'] is None:
                         logger.warning(f"[likelihood] BIT '{poi_job_id}' has no predictor attached yet.")
+                    elif (bit_job or {}).get("eft") and not getattr(poi['predictor'], "expansion_point", None):
+                        raise RuntimeError(
+                            f"[likelihood] BIT '{poi_job_id}' has an 'eft' block but its predictor carries "
+                            "no expansion_point; retrain it so the fit reads the point it was trained at."
+                        )
             elif poi_type == "rate_shift":
                 param_len = len(poi.get("parameters",[]))
                 if len(poi.get("parameters"))!=1:
@@ -380,21 +387,29 @@ else:
         return np.sum(w * y, dtype=np.float64)
 
 
-def expand_pois_linear_quadratic(poi_names: List[str], poi_values: Dict[str, float]) -> np.ndarray:
+def expand_pois_linear_quadratic(poi_names: List[str], poi_values: Dict[str, float],
+                                  reference_point: Dict[str, float]) -> np.ndarray:
+    """Build the c_A vector from the Taylor variable t = c - r, r = reference_point.
+
+    `reference_point` is required, not defaulted: a default of zero would silently
+    return offset-space results at any call site that forgets to pass it, and that
+    result looks like a normal fit. Pass {} explicitly for a POI with no rebase (e.g.
+    the PDF POIs, expanded around zero).
+    """
     N = len(poi_names)
-    c = np.array([poi_values.get(n, 0.0) for n in poi_names])
+    t = np.array([poi_values.get(n, 0.0) - reference_point.get(n, 0.0) for n in poi_names])
     quads = []
 
     #FIXME careful here, double sum
     # This is the logic:
-    # BIT predicts and works with *derivatives*, so R = 1 + c_A R_A = 1 + Sum_a ca Ra + 1/2 Sum_{a, b} ca cb Ra Rb (Taylor expansion)
+    # BIT predicts and works with *derivatives*, so R = 1 + t_A R_A = 1 + Sum_a ta Ra + 1/2 Sum_{a, b} ta tb Ra Rb (Taylor expansion)
     # Now, the double sum is slow so we write
-    # R = 1 + Sum_a ca Ra + Sum_{a, b>=a} factor ca cb Ra Rb where factor = 1/2 if a=b (same factor as before) but factor=1 if b>a (counting twice)
+    # R = 1 + Sum_a ta Ra + Sum_{a, b>=a} factor ta tb Ra Rb where factor = 1/2 if a=b (same factor as before) but factor=1 if b>a (counting twice)
     # My silicon friend didn't see that. (For the PNN I rather work with unique ordered sequences, so no prefactor)
     for i in range(N):
-        for j in range(i,N): 
-            quads.append((0.5 if i==j else 1) * c[i] * c[j])  # 1/2 c_i c_j
-    return np.concatenate([c, np.array(quads)], axis=0) if quads else c
+        for j in range(i,N):
+            quads.append((0.5 if i==j else 1) * t[i] * t[j])  # 1/2 t_i t_j
+    return np.concatenate([t, np.array(quads)], axis=0) if quads else t
 
 
 def nuis_to_A_vector(param_names: List[str], combinations: List[Tuple[str, ...]], values: Dict[str, float]) -> np.ndarray:
@@ -409,10 +424,16 @@ def nuis_to_A_vector(param_names: List[str], combinations: List[Tuple[str, ...]]
     return np.array(out)
 
 def pois_jacobian_linear_quadratic(poi_names: List[str],
-                                    poi_values: Dict[str, float]) -> np.ndarray:
+                                    poi_values: Dict[str, float],
+                                    reference_point: Dict[str, float]) -> np.ndarray:
     """
     Build the Jacobian C_{Aa} = ∂c_A/∂c_a for the same A-basis and ordering
     as `expand_pois_linear_quadratic`.
+
+    `reference_point` (r) is required for the same reason as in
+    `expand_pois_linear_quadratic`; it shifts the Taylor variable t = c - r that the
+    quadratic block is built from, and does not affect the linear block since r is
+    constant in c.
 
     Shape:
       - n_par = len(poi_names)
@@ -423,8 +444,8 @@ def pois_jacobian_linear_quadratic(poi_names: List[str],
     if N == 0:
         return np.zeros((0, 0), dtype=np.float64)
 
-    # Base c-vector in the same order as in expand_pois_linear_quadratic
-    c = np.array([poi_values.get(n, 0.0) for n in poi_names],
+    # Taylor variable in the same order as in expand_pois_linear_quadratic
+    t = np.array([poi_values.get(n, 0.0) - reference_point.get(n, 0.0) for n in poi_names],
                  dtype=np.float64)
 
     n_quads = N * (N + 1) // 2
@@ -432,7 +453,7 @@ def pois_jacobian_linear_quadratic(poi_names: List[str],
 
     C = np.zeros((nA, N), dtype=np.float64)
 
-    # Linear part: c_A = c_a  ->  ∂c_A/∂c_a = δ_{Aa}
+    # Linear part: c_A = t_a  ->  ∂c_A/∂c_a = δ_{Aa} (∂t_a/∂c_a = 1, r constant)
     # A = 0..N-1 corresponds to the linear pieces
     for a in range(N):
         C[a, a] = 1.0
@@ -443,12 +464,12 @@ def pois_jacobian_linear_quadratic(poi_names: List[str],
     for i in range(N):
         for j in range(i, N):
             if i == j:
-                # c_A = 0.5 * c_i^2 -> ∂/∂c_i = c_i
-                C[row, i] = c[i]
+                # c_A = 0.5 * t_i^2 -> ∂/∂c_i = t_i
+                C[row, i] = t[i]
             else:
-                # c_A = c_i * c_j -> ∂/∂c_i = c_j, ∂/∂c_j = c_i
-                C[row, i] = c[j]
-                C[row, j] = c[i]
+                # c_A = t_i * t_j -> ∂/∂c_i = t_j, ∂/∂c_j = t_i
+                C[row, i] = t[j]
+                C[row, j] = t[i]
             row += 1
 
     # Sanity: row should end at nA
@@ -521,17 +542,36 @@ def _predict_classifier(model, X: np.ndarray) -> np.ndarray:
     return P.astype(np.float64, copy=False)
 
 
-def predict_bit_ratio(model, X: np.ndarray) -> np.ndarray:
-    if hasattr(model, "predict"):
-        Y = model.predict(X)
+def predict_bit_ratio(model, X: np.ndarray, max_n_tree: Optional[int] = None, i_ensemble: Optional[int] = None) -> np.ndarray:
+
+    if max_n_tree is not None and max_n_tree > model.n_trees_trained:
+        raise ValueError(f"Using model with {model.n_trees_trained}, but asking prediction from larger number of trees {max_n_tree}. Double-check.")
+
+    if not hasattr(model, "predict"):
+        raise RuntimeError("BIT predictor lacks predict.")
+
+    # allow fitting with individual ensemble members
+    # if None, uses the entire ensemble
+    if hasattr(model, "n_ensemble"):
+        Y = model.predict(X, max_n_tree, i_ensemble=i_ensemble)
+    else:    
+        Y = model.predict(X, max_n_tree)
     #elif hasattr(model, "predict_A"):
     #    Y = model.predict_A(X)
-    else:
-        raise RuntimeError("BIT predictor lacks predict.")
+    #else:
     Y = np.asarray(Y)
     if Y.ndim == 1:
         Y = Y[:, None]
-    return Y.astype(np.float64, copy=False)
+    Y = Y.astype(np.float64, copy=False)
+
+    # Applied here rather than in BIT.predict(): the calibration is derived from the
+    # raw predictions, so calibrating inside predict() would feed the derivation its
+    # own output. Both callers of this function run before the fit, so the cached R
+    # matrix that N2LL.__call__ contracts is already calibrated.
+    calibration = getattr(model, "binned_calibration", None)
+    if calibration is not None:
+        Y = apply_binned_calibration(Y, model.derivatives, calibration)
+    return Y
 
 
 def predict_pnn_deltaA(model, X: np.ndarray) -> np.ndarray:
@@ -563,17 +603,24 @@ class N2LL:
                  cache_subdir: str = "caches",
                  cache_root: Optional[str] = None,
                  overwrite: bool = False,
-                 eval_chunk_size: int = 2000000_000):
+                 eval_chunk_size: int = 2000000_000,
+                 splitting_cfg: Optional[dict] = None):
         import importlib, os
         self.lk = likelihood
         self.regions = list(likelihood.get('regions', []))
-        self.factory = factory 
+        self.factory = factory
         #self.module_samples = module_samples
         #self.samples_mod = importlib.import_module(module_samples)
         #self.default_features = default_features
         self.cache_subdir = cache_subdir
         self.overwrite = overwrite
         self.eval_chunk_size = int(eval_chunk_size)
+
+        # ----- Asimov cache UID split (part of the cache's identity, see
+        # _region_cache_dir) -----
+        self.splitting_cfg = splitting_cfg
+        asimov_split = (splitting_cfg or {}).get("asimov_split") if (splitting_cfg or {}).get("enabled") else None
+        self.asimov_split = ([asimov_split] if isinstance(asimov_split, str) else list(asimov_split)) if asimov_split else None
 
         # ===== Binned likelihood support =====
         self.binned = list(likelihood.get('binned', []) or [])
@@ -582,7 +629,7 @@ class N2LL:
         self._binned_regions_ids: list[str] = []
         self._binned_classes_by_region: dict[str, list[dict]] = {}   # rid -> [class dicts]
         self._binned_unroll: dict[str, dict] = {}  # rid -> { 'shape':(nb1[,nb2]), 'flat_bins':[( (xlo,xhi), (ylo,yhi)|None )], 'axes':[...], 'edges':[...]}
-        self._binned_lambda0: dict[str, np.ndarray] = {}  # rid -> (Nflat,) nominal λ at (0,0)
+        self._binned_lambda_ref: dict[str, np.ndarray] = {}  # rid -> (Nflat,) nominal λ at the reference point
         self._binned_asimov_lambda: dict[str, np.ndarray] = {}  # rid -> (Nflat,) λ' if setAsimov used
 
         # ----- Asimov (off-nominal) support -----
@@ -601,6 +648,7 @@ class N2LL:
 
         # in-memory pointers
         self._poi_order: Dict[Tuple[str, str], List[str]] = {}         # (rid,cid) -> POI names order for R_A
+        self._poi_reference: Dict[Tuple[str, str], Dict[str, float]] = {}  # (rid,cid) -> reference point r for c-r
         self._cache_paths: Dict[Tuple[str, str], Tuple[str, str]] = {} # (rid,cid) -> (h5_path, meta_path)
 
         # opened runtime state (filled by prepare_runtime)
@@ -669,7 +717,17 @@ class N2LL:
                     if poi_type == "bit" and not poi_names:
                         print(f"[N2LL] No POI parameter names for {rid}/{cid}")
 
+                    # The BIT alphabetizes its derivative columns (GpuMultiNode.py:293-297),
+                    # so its R_A order is sorted, not the config order. c_A is built from
+                    # this list and contracted positionally against those columns, so it
+                    # must be sorted too -- otherwise the operators are silently permuted.
+                    poi_names = sorted(poi_names)
+
                 self._poi_order[key] = poi_names
+                # The point the BIT was trained around; {} for rate_shift/PDF POIs, which
+                # expand around zero. Reading it off the predictor (not GENERATION_POINT)
+                # makes a training/fit mismatch impossible by construction.
+                self._poi_reference[key] = dict(getattr(poi_pred, "expansion_point", {}) or {})
                 self._rate_shift_by_class[key] = rate_shift_param
 
 
@@ -699,8 +757,9 @@ class N2LL:
     def _region_cache_dir(self, region_id: str) -> str:
         import os
         d = os.path.join(
-            self.cache_root, 
+            self.cache_root,
             region_id,
+            ('asimov_' + '_'.join(self.asimov_split)) if self.asimov_split else "",
             ('shuffle_'+'_'.join(self.shuffle_features)) if (hasattr(self, "shuffle_features") and self.shuffle_features is not None) else ""
         )
         os.makedirs(d, exist_ok=True)
@@ -718,9 +777,29 @@ class N2LL:
         """
         Yields (feat_names, X, w0) per shard over all Asimov samples in a region.
         Sets n_split=100 temporarily on RDataLoader-like objects.
+
+        When `self.asimov_split` is set, each batch is masked to that UID split before
+        being yielded, and this method records into `self._asimov_weight_fraction[sname]`
+        (retained/total nominal weight) and `self._asimov_segments` (list of
+        `(sname, row_start, row_end)`) as it streams. `row_start`/`row_end` are exact
+        HDF5 row indices into the cache being built by `build_cache`, because that
+        method appends every yielded batch in order and this generator never yields an
+        empty batch. Callers that don't build a cache from this stream (e.g. the
+        diagnostic re-stream in `fit/ToyGenerator.py`) can ignore these attributes.
         """
         feat_names_ref = None
         print(region['_asimov_samples'])
+
+        # mask if using UID splitting
+        uid_splitter = lo = hi = None
+        uid_fields = ["run", "luminosityBlock", "event"]
+        if self.asimov_split:
+            uid_splitter, uid_fields, (lo, hi) = uid_split_interval(self.splitting_cfg, *self.asimov_split)
+
+        self._asimov_weight_fraction = {}
+        self._asimov_segments = []
+        row_counter = 0
+
         for sname in region['_asimov_samples']:
             #L = getattr(self.samples_mod, sname)
             L = self.factory.get(sname)
@@ -730,6 +809,9 @@ class N2LL:
                 feat_names_ref = feat_names
             elif feat_names != feat_names_ref:
                 raise RuntimeError(f"[N2LL] Feature mismatch across Asimov samples in region '{region['id']}'")
+
+            obs_names = list(list(getattr(L, "observer_names", []) or []))
+            on2idx = {n: i for i, n in enumerate(obs_names)}
 
             # set n_split=100 if available (temporary)
             reset_split = False
@@ -742,19 +824,50 @@ class N2LL:
                 except Exception:
                     reset_split = False
 
-            n_shards = len(getattr(L, "base", L))
+            n_shards = 1
+            if hasattr(L,"_all_files"):
+                n_shards = len(L._all_files)
+
+            L.set_n_split(n_shards)
+
+            sum_w_all = 0.0
+            sum_w_split = 0.0
+            row_start = row_counter
+            what = "fow" if self.asimov_split else "fw"
             for shard in range(n_shards):
-                X, w0 = L.materialize(shard=shard, what="fw", n=None)
+                if self.asimov_split:
+                    X, O, w0 = L.materialize(shard=shard, what=what, n=None)
+                    O = np.asarray(O, dtype=np.float64)
+                else:
+                    X, w0 = L.materialize(shard=shard, what=what, n=None)
                 X = np.asarray(X, dtype=np.float64)      # allow copy if needed (NumPy 2.x safe)
                 w0 = np.asarray(w0, dtype=np.float64)    # allow copy if needed
+                sum_w_all += float(np.sum(w0))
+                if self.asimov_split:
+                    O_uid = O[:, [on2idx[f] for f in uid_fields]]
+                    m_keep = uid_splitter.mask_from_np(O_uid, uid_fields, lo, hi)
+                else:
+                    m_keep = np.ones(len(w0), dtype=bool)
+                sum_w_split += float(np.sum(w0[m_keep]))
+
                 if X is not None and len(X) > 0:
-                    yield feat_names, X, w0
+                    Xb, w0b = X[m_keep, :], w0[m_keep]
+                    row_counter += len(w0b)
+                    yield feat_names, Xb, w0b
 
             if reset_split:
                 try:
                     L.n_split = old_split
                 except Exception:
                     pass
+
+            if self.asimov_split:
+                if sum_w_all <= 0:
+                    raise RuntimeError(f"[N2LL] Asimov sample '{sname}' has zero total weight.")
+                if sum_w_split <= 0:
+                    raise RuntimeError(f"[N2LL] Asimov sample '{sname}' has zero weight in split {self.asimov_split}.")
+                self._asimov_weight_fraction[sname] = sum_w_split / sum_w_all
+                self._asimov_segments.append((sname, row_start, row_counter))
 
     # --------- dataset appends (HDF5) ---------
     @staticmethod
@@ -863,7 +976,7 @@ class N2LL:
 
             with tqdm(total=total_shards, desc=f"[N2LL] cache {rid}", unit="shard", leave=False) as pbar:
                 for feat_names, X, w0 in self._iter_asimov_batches(R):
-                   
+
                     if hasattr( self, "shuffle_features" ) and ( self.shuffle_features is not None ):
                         for s_feature in self.shuffle_features:
                             if s_feature not in feat_names:
@@ -916,7 +1029,10 @@ class N2LL:
                             # Use columns only if a mask was set
                             col_mask = (C.get('POI') or {}).get('column_mask', None)
                             X_in = X[:, col_mask] if col_mask is not None else X
-                            R_A = predict_bit_ratio(poi_pred, X_in)  # (Nb, nA)
+                            max_n_tree = (C.get('POI') or {}).get('max_n_tree', None)
+                            # allow fitting with individual ensemble members
+                            i_ensemble = (C.get('POI') or {}).get('i_ensemble', None)
+                            R_A = predict_bit_ratio(poi_pred, X_in, max_n_tree, i_ensemble)  # (Nb, nA)
 
                         if writer["R"] is None:
                             nA = R_A.shape[1]
@@ -946,6 +1062,22 @@ class N2LL:
                     shard_counter += 1
                     pbar.update(1)
 
+            # Rescale w0 by the retained weight fraction, per Asimov sample, so the
+            # split cache describes the same expected luminosity as the full one
+            # (mirrors ToyGenerator._materialize_truth_weights). Skipped entirely when
+            # unsplit, so the unsplit cache stays bit-identical to before this change.
+            if self.asimov_split:
+                for sname, row_start, row_end in self._asimov_segments:
+                    f_weight = self._asimov_weight_fraction[sname]
+                    for cid, writer in writers.items():
+                        dset = writer["w0"]
+                        dset[row_start:row_end] = dset[row_start:row_end] / f_weight
+                    logger.info(f"[N2LL] Asimov sample '{sname}' in region '{rid}': "
+                                f"retained weight fraction f_weight={f_weight:.6g} (rows [{row_start}:{row_end}))")
+                for cid, writer in writers.items():
+                    logger.info(f"[N2LL] Region '{rid}' class '{cid}': rescaled yield sum(w0)="
+                                f"{float(np.sum(writer['w0'][:])):.6g}")
+
             # write meta and close writers
             for C in classes:
                 cid = C['id']
@@ -955,6 +1087,8 @@ class N2LL:
                 w = writers[cid]
                 # finalize meta with shapes (nice to have)
                 meta_out = w["meta"]
+                meta_out["asimov_split"] = self.asimov_split
+                meta_out["asimov_weight_fraction"] = dict(self._asimov_weight_fraction) if self.asimov_split else {}
                 with open(meta_path, "w") as f:
                     json.dump(meta_out, f, indent=2)
                 w["file"].flush(); w["file"].close()
@@ -1015,6 +1149,7 @@ class N2LL:
 
                 # keep POI order so we can build c-vectors
                 self._poi_order[(rid, cid)] = poi_params
+                self._poi_reference[(rid, cid)] = dict(getattr(ich, "expansion_point", {}) or {})
 
             self._binned_classes_by_region[rid] = classes
 
@@ -1029,13 +1164,14 @@ class N2LL:
                 def __init__(self, names): self.POIs=[type('P',(),{'name':n,'val':0.0})() for n in names]
                 def __contains__(self, k): return False
             # assemble per-class zero vector in compute; simpler: pass zeros to ICH
-            lam0 = np.zeros(Nflat, dtype=np.float64)
+            lam_ref = np.zeros(Nflat, dtype=np.float64)
             for C in classes:
                 ich = C['_ich']
-                cvec0 = np.zeros(len(C['_poi_params']), dtype=np.float64)
-                sig0 = ich.predict(cvec0)  # (nb1,) or (nb1,nb2)
-                lam0 += sig0.reshape(-1)   # ν=0 → exp(0)=1; lnN at ν=0 adds nothing
-            self._binned_lambda0[rid] = lam0
+                cvec_ref = np.zeros(len(C['_poi_params']), dtype=np.float64)
+                # ich.predict receives as input (c-r), where r is the reference point
+                sig_ref = ich.predict(cvec_ref)  # (nb1,) or (nb1,nb2)
+                lam_ref += sig_ref.reshape(-1)   # ν=0 → exp(0)=1; lnN at ν=0 adds nothing
+            self._binned_lambda_ref[rid] = lam_ref
 
             # Debug print
             print(f"[binned] Region '{rid}': bins={Nflat}, axes={un['axes']}, shape={un['shape']}")
@@ -1212,7 +1348,10 @@ class N2LL:
                 f"Expected order: {poi_names}"
             )
 
-        return np.array([h[name].val for name in poi_names], dtype=np.float64)
+        if self._poi_reference[(rid, cid)] == {}:
+            return np.array([h[name].val for name in poi_names], dtype=np.float64)
+        else:
+            return np.array([h[name].val - self._poi_reference[(rid, cid)][name] for name in poi_names], dtype=np.float64)
 
     def _assemble_nuA_groups_binned(self, rid: str, hypothesis) -> dict[str, list[tuple[dict, np.ndarray]]]:
         """
@@ -1259,6 +1398,7 @@ class N2LL:
             ich = C['_ich']
             cvec = np.array([p.val for p in getattr(hypothesis, 'POIs', []) if p.name in C['_poi_params']])
             # IMPORTANT: ICH.predict takes the plain c-vector in the same order as variables
+            # subtraction of reference point of expansion done in _assemble_c_vector_for_ich
             cvec = self._assemble_c_vector_for_ich(rid, hypothesis, cid)
             sigma_hist = ich.predict(cvec)  # shape (nb1,) or (nb1,nb2)
 
@@ -1307,7 +1447,8 @@ class N2LL:
         c_vec = {p.name: p.val for p in getattr(hypothesis, 'POIs', [])}
         for cid in self._class_ids_by_region.get(rid, []):
             poi_names = self._poi_order[(rid, cid)]
-            cA_per_class[cid] = expand_pois_linear_quadratic(poi_names, c_vec)
+            reference_point = self._poi_reference[(rid, cid)]
+            cA_per_class[cid] = expand_pois_linear_quadratic(poi_names, c_vec, reference_point)
         return cA_per_class
 
     def _assemble_rate_shift_per_class(self, rid: str, hypothesis) -> Dict[str, float]:
@@ -1339,18 +1480,26 @@ class N2LL:
             nuA_per_group[cid] = groups
         return nuA_per_group
 
-    def _compute_T_chunk(self, rid: str, cA_per_class, nuA_per_group, ln_bias_map, rate_shift_map, start: int, stop: int) -> np.ndarray:
+    def _compute_T_from_columns(self, rid: str, columns_by_class, cA_per_class, nuA_per_group,
+                                 ln_bias_map, rate_shift_map, start: int, stop: int) -> np.ndarray:
         """
-        Compute T(x; c, ν) on [start:stop) for a single region rid, summing over classes.
+        Compute T(x; c, ν) on [start:stop) for a single region rid, summing over classes,
+        from already-materialized per-class columns.
+
+        `columns_by_class[cid]` may be either an open HDF5 group (the cache) or an
+        in-memory dict of numpy arrays (an observed/toy dataset's by-class block) --
+        both support `col[start:stop]` slicing and `dset_name in col`, which is all
+        this needs, so one implementation serves Asimov, observation and toy generation.
+
         T_i = Σ_p g_p(x_i) * [ (c⋅R_p)(x_i) * e^{Σ_s ν_B Δ_{p,B}(x_i)} + (e^{...} - 1) ].
         """
         M = stop - start
         T = np.zeros(M, dtype=np.float64)
 
         for cid in self._class_ids_by_region[rid]:
-            f = self._h5[(rid, cid)]
-            g_slice = f['g'][start:stop]                # (M,)
-            R_slice = f['R'][start:stop, :]                  # (M, nA)
+            f = columns_by_class[cid]
+            g_slice = np.asarray(f['g'][start:stop], dtype=np.float64)          # (M,)
+            R_slice = np.asarray(f['R'][start:stop, :], dtype=np.float64)       # (M, nA)
             cA      = cA_per_class[cid]
 
             if R_slice.shape[1] == 0:
@@ -1370,7 +1519,9 @@ class N2LL:
             expo = np.zeros_like(g_slice)
             for gm, nuA in nuA_per_group[cid]:
                 dset = gm.get("dset", f"Delta::{gm['id']}")
-                dA   = f[dset][start:stop, :]           # (M, nB)
+                if dset not in f:
+                    raise RuntimeError(f"[N2LL] Missing '{dset}' for {rid}/{cid}.")
+                dA = np.asarray(f[dset][start:stop, :], dtype=np.float64)       # (M, nB)
                 if dA.shape[1] != nuA.shape[0]:
                     raise RuntimeError(f"[N2LL] Δ dim {dA.shape[1]} != ν_A dim {nuA.shape[0]} for {rid}/{cid}/{gm['id']}")
                 expo = expo + (dA @ nuA)                # (M,)
@@ -1380,6 +1531,92 @@ class N2LL:
             T += g_slice * (c_dot_R * np.exp(expo) + np.expm1(expo))
 
         return T
+
+    def _compute_T_chunk(self, rid: str, cA_per_class, nuA_per_group, ln_bias_map, rate_shift_map, start: int, stop: int) -> np.ndarray:
+        """Compute T(x; c, ν) on [start:stop) for region rid from the cached HDF5 columns."""
+        columns_by_class = {cid: self._h5[(rid, cid)] for cid in self._class_ids_by_region[rid]}
+        return self._compute_T_from_columns(rid, columns_by_class, cA_per_class, nuA_per_group,
+                                             ln_bias_map, rate_shift_map, start, stop)
+
+    def _eval_region_surrogates(self, rid: str, X: np.ndarray, feature_names: list[str]) -> dict:
+        """
+        Compute, in memory, the per-class arrays needed to build T(x; c,nu):
+          - classifier probs g(x) if a classifier is configured (else ones)
+          - BIT basis R_A(x)
+          - each PNN group's Δ_B(x) matrix
+        Returns a by-class dict mirroring the on-disk cache layout:
+          { cid: {'g': (N,), 'R': (N,nA), 'Delta::<sid>': (N,nB), ...}, ... }
+
+        A class with no configured BIT predictor gets `R` of shape (N,0) rather than
+        raising -- needed for classes with no `POI` block at all, and for `rate_shift`
+        POI blocks that carry no `predictor`. This is permissive by necessity for
+        setObservation/toy generation, at a real cost: any *other* caller relying on
+        this method (e.g. evaluate_ratio) that expects a BIT predictor to always be
+        present will now silently get c_dot_R == 0 for such a class instead of a
+        loud failure.
+        """
+        # resolve the region cfg and class list
+        region = next((R for R in self.regions if R['id'] == rid), None)
+        if region is None:
+            raise RuntimeError(f"[_eval_region_surrogates] Unknown region id '{rid}'.")
+        classes = list(region.get('classes', []) or [])
+        n_proc  = len(classes)
+
+        # input features + mask utility
+        feat_names = list(feature_names or [])
+        if not feat_names:
+            raise RuntimeError("[_eval_region_surrogates] feature_names must be provided.")
+        X = np.asarray(X, dtype=np.float64, order='C')
+        if X.ndim != 2:
+            raise RuntimeError(f"[_eval_region_surrogates] X must be 2D, got shape {X.shape}.")
+        N = X.shape[0]
+
+        # classifier g(x)
+        clf = region.get('_classifier_predictor', None)
+        if clf is None or n_proc <= 1:
+            g_all = np.ones((N, n_proc), dtype=np.float64)
+        else:
+            if not hasattr(clf, "feature_names"):
+                raise RuntimeError("[_eval_region_surrogates] classifier predictor lacks feature_names.")
+            mask = self.make_column_mask(feat_names, list(clf.feature_names))
+            g_all = _predict_classifier(clf, X[:, mask])  # (N, n_proc)
+            if g_all.shape[1] != n_proc:
+                raise RuntimeError(f"[_eval_region_surrogates] classifier outputs {g_all.shape[1]} != {n_proc} classes for region '{rid}'.")
+
+        # per-class outputs
+        by_class: dict[str, dict] = {}
+
+        for C in classes:
+            cid = C['id']
+            comp = {}
+
+            # g for this process
+            p_index = class_index(classes, cid)
+            comp['g'] = np.asarray(g_all[:, p_index], dtype=np.float64, order='C')  # (N,)
+
+            # BIT R_A(x); a class with no predictor contributes no POI ratio.
+            poi_predictor = (C.get('POI') or {}).get('predictor')
+            if poi_predictor is None:
+                R_A = np.empty((N, 0), dtype=np.float64)
+            else:
+                mask_bit = self.make_column_mask(feat_names, list(poi_predictor.feature_names))
+                max_n_tree = (C.get('POI') or {}).get('max_n_tree', None)
+                R_A = predict_bit_ratio(poi_predictor, X[:, mask_bit], max_n_tree)  # (N, nA)
+            comp['R'] = np.asarray(R_A, dtype=np.float64, order='C')
+
+            # PNN Δ groups
+            for S in C.get('_pnn_systs', []):
+                sid = S['id']
+                pnn = S.get('predictor', None)
+                if pnn is None:
+                    raise RuntimeError(f"[_eval_region_surrogates] Missing PNN predictor for {rid}/{cid}/{sid}.")
+                mask_pnn = self.make_column_mask(feat_names, list(pnn.feature_names))
+                dA = predict_pnn_deltaA(pnn, X[:, mask_pnn])  # (N, nB)
+                comp[f"Delta::{sid}"] = np.asarray(dA, dtype=np.float64, order='C')
+
+            by_class[cid] = comp
+
+        return by_class
 
     def setAsimov(self, hypothesis=None) -> None:
         """
@@ -1398,14 +1635,22 @@ class N2LL:
             return
 
         # quick check: any parameter nonzero?
+        self._asimov_active = False
+        from fit.ToyGenerator import likelihood_generation_point
+        gen_point_dict = likelihood_generation_point(self)
+        for poi in hypothesis.POIs:
+            if poi.name in gen_point_dict and gen_point_dict[poi.name] != poi.val:
+                self._asimov_active = True
+
         any_nonzero = any(abs(getval(p.val)) > 0.0 for p in getattr(hypothesis, 'parameters', []))
-        # _asimov_active controls whether we have (c',nu')!=(0,0). If that's false, we need not evaluate T(x;c',nu')
-        self._asimov_active = bool(any_nonzero)
+        # _asimov_active controls whether we have (c',nu')!=(gen_point,0).
+        # If that's false but the user gave an hypothesis, crash to let him know
+        self._asimov_active |= bool(any_nonzero) 
         self._asimov_hyp = hypothesis if self._asimov_active else None
         self._asimov_T.clear()
 
         if not self._asimov_active:
-            return  # nothing to cache; bias term will be skipped
+            raise RuntimeError("You've provided an Asimov hypothesis, but it's the same as the generation point.")
 
         # Precompute per region
         for R in self.regions:
@@ -1484,27 +1729,11 @@ class N2LL:
         if not self._runtime_prepared:
             raise RuntimeError("[N2LL.setObservation] Call prepare_runtime() before setting observation.")
 
-        # You can’t mix observed-data mode with Asimov in the same evaluation flow.
-        # We allow switching, but make it explicit and clear.
-        if getattr(self, "_asimov_hypothesis_set", False) and getattr(self, "_asimov_active", False):
-            print("[N2LL.setObservation] An Asimov hypothesis had been set; disabling it in favor of observed-data mode.")
-        
         if not ignore_weights:
             print("[N2LL.setObservation] Using weighted sample in setObservation.")
-        self._asimov_hypothesis_set = False
-        self._asimov_active = False
-        self._asimov_hyp = None
 
-        # hypothesis for non-central Asimov 
-        self._asimov_T.clear()
-        self._binned_asimov_lambda.clear()
-
-        # Reset observation containers
-        self._obs_unbinned = {}
-        self._obs_binned_counts = {}
-
-        # Flag we’re now in observed-data mode
-        self._observation_set = True
+        unbinned_blocks: dict = {}
+        binned_counts: dict = {}
 
         # ------------- UNBINNED OBSERVATION -------------
         if unbinned_loaders:
@@ -1540,80 +1769,18 @@ class N2LL:
                     X_all = np.empty((0, len(getattr(loader, "feature_names", []))), dtype=np.float64)
                     w_all = np.empty((0,), dtype=np.float64)
 
-                self._obs_unbinned[rid] = {'X': X_all, 'w': w_all}
-                
                 # pre-evaluating surrogates on observed events
                 # to avoid evaluating everytime n2ll(hyp) is called
-
                 # NB: in binned, evaluation is done directly in n2ll(hyp),
                 # because ICH and ICPH already give the ratio for nominal vs. alternative
+                by_class = self._eval_region_surrogates(rid, X_all, loader.feature_names)
+                unbinned_blocks[rid] = {'X': X_all, 'w': w_all, 'by_class': by_class}
 
-                self._obs_unbinned[rid]['by_class'] = {}
-                
-                # load region info from likelihood object list
-                # does not protect against two regions with
-                # the same name - is this allowed ?
-                # currently, if there's two regions with the same name,
-                # keeps the last one checked
-                region_info = {}
-                for region in self.regions:
-                    if region['id']==rid:
-                        region_info = region
-
-                if region_info == {}:
-                    raise ValueError(f"Did not find information in config corresponding to region {rid}")
-
+                region_info = next(R for R in self.regions if R['id'] == rid)
                 n_classes = len(region_info['classes'])
-                
-                class_predictor = region_info.get('_classifier_predictor', None)
-                
-                n_classifiers = 0
-                if class_predictor is None or n_classes <= 1:
-                    g_obs = np.ones((len(w_all), n_classes), dtype=np.float64)
-                else:
-                    # in the case where class_predictor uses
-                    # subset of the features in dataloader
-                    class_predictor_column_mask = self.make_column_mask(loader.feature_names, class_predictor.feature_names)
-                    
-                    g_obs = _predict_classifier(class_predictor, X_all[:, class_predictor_column_mask])  # (n_events, n_classes)
-                    if g_obs.shape[1] != n_classes:
-                        raise RuntimeError(f"[N2LL] Classifier outputs {g_obs.shape[1]} != {n_classes} classes in region '{rid}'")
-                    n_classifiers+=1
-
-                n_poi_predictors = 0
-                n_syst_predictors = 0
-                for class_info in region_info['classes']:
-                    cid = class_info['id']
-                    i_class = class_index(region_info['classes'], cid)
-
-                    self._obs_unbinned[rid]['by_class'][cid] = {}
-
-                    # classifier output per classfrom global classifier
-                    self._obs_unbinned[rid]['by_class'][cid]['g'] = g_obs[:,i_class]
-
-                    # POI predictor for each class
-                    poi_predictor = (class_info.get('POI') or {}).get('predictor')
-                    
-                    if poi_predictor is None:
-                        R_A = np.empty((len(w_all), 0), dtype=np.float64)
-                    else:
-                        poi_predictor_column_mask = self.make_column_mask(loader.feature_names, poi_predictor.feature_names)
-                        R_A = predict_bit_ratio(poi_predictor, X_all[:,poi_predictor_column_mask])
-                        n_poi_predictors +=1
-                    
-                    self._obs_unbinned[rid]['by_class'][cid]['R'] = R_A
-                    
-                    # syst predictors for each class
-                    for syst_info in class_info['_pnn_systs']:
-                        
-                        syst_column_mask = self.make_column_mask(loader.feature_names, syst_info['predictor'].feature_names)
-                        pnn = syst_info['predictor']
-                        syst_id = syst_info['id']
-                        dA = predict_pnn_deltaA(pnn, X_all[:, syst_column_mask])  # (N_events, nB)
-                        dset = f'Delta::{syst_id}'           
-
-                        self._obs_unbinned[rid]['by_class'][cid][dset] = dA
-                        n_syst_predictors += 1
+                n_classifiers = 1 if (region_info.get('_classifier_predictor') is not None and n_classes > 1) else 0
+                n_poi_predictors = sum(1 for C in region_info['classes'] if (C.get('POI') or {}).get('predictor') is not None)
+                n_syst_predictors = sum(len(C.get('_pnn_systs', []) or []) for C in region_info['classes'])
 
                 print(f"[setObservation] Unbinned region '{rid}': loaded {X_all.shape[0]:,} events "
                       f"({'unit weights' if ignore_weights else 'with weights'}).")
@@ -1672,9 +1839,86 @@ class N2LL:
                         counts2d += H.astype(np.float64)
 
                 flat_counts = counts if len(edges) == 1 else counts2d.reshape(-1)
-                self._obs_binned_counts[rid] = flat_counts
+                binned_counts[rid] = flat_counts
                 print(f"[setObservation] Binned region '{rid}': filled {flat_counts.size} bins "
                       f"({'unit weights' if ignore_weights else 'with weights'}).")
+
+        self.setObservationArrays(unbinned_blocks=unbinned_blocks or None, binned_counts=binned_counts or None)
+
+    def setObservationArrays(self, unbinned_blocks: dict | None = None, binned_counts: dict | None = None) -> None:
+        """
+        Register an observed/toy dataset from already-evaluated arrays (no loaders).
+
+        Parameters
+        ----------
+        unbinned_blocks : dict or None
+            Mapping {region_id -> {'X': features (N,d) or None, 'w': weights (N,),
+            'by_class': {cid: {'g': (N,), 'R': (N,nA), 'Delta::<sid>': (N,nB), ...}}}}.
+            'X' may be None (e.g. cache-mode toys, which have no materialized X).
+        binned_counts : dict or None
+            Mapping {region_id -> counts_flat (Nflat,)}.
+
+        Effects mirror setObservation: sets `self._observation_set = True`, disables
+        any previously set Asimov bias, and populates `self._obs_unbinned` /
+        `self._obs_binned_counts`. `setObservation` ends by calling this, so this is
+        the single place that owns the observed/Asimov mode switch.
+        """
+        if not self._runtime_prepared:
+            raise RuntimeError("[N2LL.setObservationArrays] Call prepare_runtime() before setting observation.")
+
+        # You can’t mix observed-data mode with Asimov in the same evaluation flow.
+        # We allow switching, but make it explicit and clear.
+        if getattr(self, "_asimov_hypothesis_set", False) and getattr(self, "_asimov_active", False):
+            print("[N2LL.setObservationArrays] An Asimov hypothesis had been set; disabling it in favor of observed-data mode.")
+
+        self._asimov_hypothesis_set = False
+        self._asimov_active = False
+        self._asimov_hyp = None
+
+        # hypothesis for non-central Asimov
+        self._asimov_T.clear()
+        self._binned_asimov_lambda.clear()
+
+        # Reset observation containers
+        self._obs_unbinned = {}
+        self._obs_binned_counts = {}
+
+        # Flag we’re now in observed-data mode
+        self._observation_set = True
+
+        known_region_ids = {R['id'] for R in self.regions}
+        if unbinned_blocks:
+            for rid, block in unbinned_blocks.items():
+                if rid not in known_region_ids:
+                    raise RuntimeError(f"[setObservationArrays:unbinned] Unknown region id '{rid}'.")
+                w = np.asarray(block['w'], dtype=np.float64)
+                for cid, comp in block.get('by_class', {}).items():
+                    for col_name, col in comp.items():
+                        if len(col) != len(w):
+                            raise RuntimeError(
+                                f"[setObservationArrays:unbinned:{rid}/{cid}] "
+                                f"len({col_name})={len(col)} != len(w)={len(w)}.")
+                self._obs_unbinned[rid] = block
+
+        if binned_counts:
+            for rid, counts in binned_counts.items():
+                if rid not in self._binned_unroll:
+                    raise RuntimeError(f"[setObservationArrays:binned] Region '{rid}' has no binned definition in current likelihood.")
+                self._obs_binned_counts[rid] = np.asarray(counts, dtype=np.float64)
+
+    def setToy(self, toy: dict, hypothesis) -> None:
+        """
+        Register a toy (from fit/ToyGenerator.py's generate_toy/load_toy) as the
+        observation, and apply its thrown constraint centres to `hypothesis`.
+        """
+        unbinned_blocks = {
+            rid: {'X': block.get('X'), 'w': block['w'], 'by_class': block['by_class']}
+            for rid, block in toy.get('unbinned_blocks', {}).items()
+        }
+        self.setObservationArrays(unbinned_blocks=unbinned_blocks or None,
+                                   binned_counts=toy.get('binned_counts') or None)
+        base = hypothesis._base if hasattr(hypothesis, '_base') else hypothesis
+        base.set_constraint_centers(toy.get('constraint_centers', {}))
 
     def __call__(self, hypothesis) -> float:
         """
@@ -1711,7 +1955,6 @@ class N2LL:
                     byc = block['by_class']
                     W   = np.asarray(block['w'], dtype=np.float64)
                     N   = len(W)
-                    T   = np.zeros(N, dtype=np.float64)
 
                     # current hypothesis A-basis and ν_A groups
                     cA_per_class  = self._assemble_cA_per_class(rid, hypothesis._base)
@@ -1745,32 +1988,7 @@ class N2LL:
                     # 1: get T evaluated on the observed events, summing over predictions of surrogates for each class
                     # 2: make weighted sum of log1p(T), for observed weights can be one or not
                     # depends on whether setObservation was called with ignoreWeights=True
-                    for cid, comp in byc.items():
-                        g_slice = np.asarray(comp['g'], dtype=np.float64)     # (N,)
-                        R_slice = np.asarray(comp['R'], dtype=np.float64)     # (N, nA)
-                        cA      = cA_per_class[cid]                           # (nA,)
-                        if R_slice.shape[1] != cA.shape[0]:
-                            raise RuntimeError(f"[N2LL:obs:unbinned] BIT dim {R_slice.shape[1]} != |A| {cA.shape[0]} for {rid}/{cid}")
-                        c_dot_R = R_slice @ cA                                # (N,)
-
-                        # Adding rate shift
-                        rs = rate_shift.get(cid, 0.0)
-                        if rs != 0.0:
-                            c_dot_R = c_dot_R + rs
-
-                        expo = np.zeros_like(g_slice)
-                        for gm, nuA in nuA_per_group[cid]:
-                            dset = gm.get("dset", f"Delta::{gm['id']}")
-                            if dset not in comp:
-                                raise RuntimeError(f"[N2LL:obs:unbinned] Missing '{dset}' for {rid}/{cid}.")
-                            dA = np.asarray(comp[dset], dtype=np.float64)     # (N, nB)
-                            if dA.shape[1] != nuA.shape[0]:
-                                raise RuntimeError(f"[N2LL:obs:unbinned] Δ dim {dA.shape[1]} != ν_A dim {nuA.shape[0]} for {rid}/{cid}/{gm['id']}")
-                            expo = expo + (dA @ nuA)
-
-                        # include per-class lnN bias additively in exponent
-                        expo += ln_bias[cid] # (M,)
-                        T += g_slice * (c_dot_R * np.exp(expo) + np.expm1(expo))
+                    T = self._compute_T_from_columns(rid, byc, cA_per_class, nuA_per_group, ln_bias, rate_shift, 0, N)
 
                     total_unbinned += np.dot(W,np.log1p(T))
 
@@ -1779,12 +1997,12 @@ class N2LL:
                 for rid in self._binned_regions_ids:
                     if rid not in self._obs_binned_counts:
                         continue  # region not histogrammed (e.g. missing axis columns)
-                    lam0 = self._binned_lambda0[rid]                    # (Nflat,)
+                    lam_ref = self._binned_lambda_ref[rid]                    # (Nflat,)
                     lam  = self._compute_lambda_binned(rid, hypothesis._base) # (Nflat,)
                     Nobs = self._obs_binned_counts[rid]                        # (Nflat,)
 
-                    log_ratio = self._safe_log_ratio(lam, lam0)         # stable
-                    total_binned += np.sum( -(lam - lam0) + Nobs * log_ratio, dtype=np.float64 )
+                    log_ratio = self._safe_log_ratio(lam, lam_ref)         # stable
+                    total_binned += np.sum( -(lam - lam_ref) + Nobs * log_ratio, dtype=np.float64 )
 
             n2ll = -2.0 * (total_unbinned + total_binned)
             n2ll += hypothesis._base.penalty()
@@ -1837,12 +2055,12 @@ class N2LL:
         total_binned = 0.0
         if getattr(self, "_binned_regions_ids", None):
             for rid in self._binned_regions_ids:
-                lam0 = self._binned_lambda0[rid]
+                lam_ref = self._binned_lambda_ref[rid]
                 lam  = self._compute_lambda_binned(rid, hypothesis._base)
-                lam_asimov = self._binned_asimov_lambda.get(rid, lam0)
+                lam_asimov = self._binned_asimov_lambda.get(rid, lam_ref)
 
-                log_ratio = self._safe_log_ratio(lam, lam0)
-                total_binned += np.sum( -(lam - lam0) + lam_asimov * log_ratio, dtype=np.float64 )
+                log_ratio = self._safe_log_ratio(lam, lam_ref)
+                total_binned += np.sum( -(lam - lam_ref) + lam_asimov * log_ratio, dtype=np.float64 )
 
         n2ll = -2.0 * (total_unbinned + total_binned)
         n2ll += hypothesis._base.penalty()
@@ -1941,7 +2159,9 @@ def run_iminuit_fit(n2ll, hypothesis, *, step=None, print_every=25,
                 print(f"\n[eval {eval_count:6d}] f = {f: .6e}")
                 h_eval.print()  # print the actually evaluated point
         if math.isnan(f):
-            raise RuntimeError("NaN likelihood!")
+            #raise RuntimeError("NaN likelihood!")
+            f = 1e12
+            print("NaN likelihood !")
         return f
 
     # ---- Minuit with positional args and explicit names ----
@@ -2129,7 +2349,15 @@ def run_autograd_fit(n2ll, hypothesis, *, step=None, print_every=25,
         jac=jac_best,
     )
 
-def serialize_result(m, base, version, args, out_path ):
+def serialize_result(m, base, version, args, out_path, toy_info=None ):
+    """Write the fit result (values, errors, covariance) to JSON.
+
+    'toy_info' carries the provenance of the toy dataset that was fitted
+    (point, source, route, seed and the injected hypothesis), so downstream
+    toy studies can compute pulls without reopening the toy HDF5. It is None
+    for fits to data or Asimov. The hypothesis names every coefficient the
+    toy's BITs know, so it is a superset of 'free_parameter_order'.
+    """
 
     result_payload = {
         "config_basename": base,
@@ -2153,6 +2381,8 @@ def serialize_result(m, base, version, args, out_path ):
             "matrix": np.asarray(m.covariance.correlation()).tolist(),
         },
     }
+    if toy_info is not None:
+        result_payload["toy"] = toy_info
     with open(out_path, "w") as f:
         json.dump(result_payload, f, indent=2)
 
@@ -2353,6 +2583,9 @@ if __name__ == "__main__":
     p.add_argument("--no_syst", action="store_true", help="Disable all nuisances (freeze to 0).")
     p.add_argument("--syst_only", action="store_true", help="Disable all POIs (freeze to 0).")
     p.add_argument("--data", action="store_true", help="Fits to data defined in config.")
+    p.add_argument("--toyFile", default=None,
+                   help="Path to a toy HDF5 file generated by fit/ToyGenerator.py; fits to it instead of "
+                        "data/Asimov. Generation-only: no spec parsing, seeding or point selection happens here.")
     p.add_argument("--asimov", nargs="+", default=None,  metavar=("PAR", "VAL"),
                    help="Set an off-nominal Asimov hypothesis via pairs: --asimov par1 val1 par2 val2 ...")
     p.add_argument("--shuffle", nargs="+", default=None,  help="Shuffle these features")
@@ -2362,6 +2595,7 @@ if __name__ == "__main__":
     p.add_argument("--minosNP", nargs="+", default=None, help="NPs for which to derive MINOS uncertainties. Only works if fit is ran with --minos. 'all' runs MINOS for all NPs.")
     p.add_argument("--minuit", action="store_true", default=False,
                    help="Use the original iminuit/MIGRAD backend instead of the autograd+SciPy backend.")
+    p.add_argument("--init_gen", action="store_true", help="initialize fit at generation hypothesis for POIs. if not set, initializes all at 0.0")
     args = p.parse_args()
 
     import common.yaml_loader as yaml_loader
@@ -2437,7 +2671,6 @@ if __name__ == "__main__":
             )
 
     # -------- paths (fit + plots) --------
-    from common.user import plot_directory
     import common.user as user
     
     # base from mangling together configs or given by user
@@ -2462,11 +2695,36 @@ if __name__ == "__main__":
     if args.data:
         suffix += "_data"
         print("Fitting to data!")
+    toy_info = None
+    out_path = user.output_directory
+    if args.toyFile:
+        with h5py.File(args.toyFile, "r") as _toy_meta_f:
+            _toy_point = str(_toy_meta_f["meta"].attrs.get("point", "")) or "toy"
+            _toy_seed = int(_toy_meta_f["meta"].attrs["seed"])
+            _toy_source = str(_toy_meta_f["meta"].attrs.get("source", ""))
+            _toy_route = str(_toy_meta_f["meta"].attrs["route"])
+            _toy_hypothesis = json.loads(str(_toy_meta_f["meta"].attrs["hypothesis"]))
+        toy_info = {"point": _toy_point, "source": _toy_source, "route": _toy_route,
+                    "seed": _toy_seed, "hypothesis": _toy_hypothesis}
+        if "no_poisson" in args.toyFile:
+            _toy_source += "_no_poisson"
 
-    os.makedirs(user.output_directory, exist_ok=True)
-    out_path = os.path.join(user.output_directory, f"{base}_{version}{suffix}_fit.json")
+        if "allevents" in args.toyFile:
+            _toy_source += "_allevents"     
 
-    plot_dir = os.path.join(plot_directory, "likelihood_fit", base, f"{version}{suffix}")
+        suffix += f"_{_toy_point}_{_toy_source}_toy{_toy_seed}"
+        # storing many toy fit results in their own folder
+        out_path = os.path.join(out_path, f"{base}_{_toy_point}_{_toy_source}_toy_fits")
+        print(f"Fitting to toy '{_toy_point}' seed {_toy_seed} from {args.toyFile} (source: {_toy_source})")
+
+    os.makedirs(out_path, exist_ok=True)
+    out_path = os.path.join(out_path, f"{base}_{version}{suffix}_fit.json")
+
+    plot_dir = os.path.join(user.plot_directory, "likelihood_fit", base)
+    if toy_info:
+        plot_dir = os.path.join(plot_dir, f"{toy_info['point']}_{toy_info['source']}_toy_fits")
+    
+    plot_dir = os.path.join(plot_dir, f"{version}{suffix}")
     os.makedirs(plot_dir, exist_ok=True)
 
     overwrite_fit = args.overwrite in ("fit", "all")
@@ -2559,10 +2817,18 @@ if __name__ == "__main__":
                     cache_subdir=os.path.join("NN2LCache", base, cfg["version"]),
                     cache_root=None,
                     overwrite=overwrite_cache,
+                    splitting_cfg=(cfg.get("defaults") or {}).get("splitting"),
                 )
                 n2ll.shuffle_features = args.shuffle
+
                 n2ll.build_cache()
                 n2ll.prepare_runtime()
+
+                if args.init_gen is True:
+                    from fit.ToyGenerator import likelihood_generation_point
+                    for poi_name, val in likelihood_generation_point(n2ll).items():
+                        if poi_name in hyp_for_fit:
+                            hyp_for_fit[poi_name].val = float(val)
 
                 # allow unbinned and binned regions simultaneously
                 # they should have different names
@@ -2599,8 +2865,16 @@ if __name__ == "__main__":
                         if (region['data'].get('ignore_weights', True) is False) and ignore_weights:
                             ignore_weights = False
 
+                # ---- toy: generated separately by fit/ToyGenerator.py, loaded (never generated) here ----
+                if args.toyFile:
+                    if args.data or args.asimov is not None:
+                        raise RuntimeError("--toyFile cannot be combined with --data or --asimov.")
+                    from fit.ToyGenerator import load_toy
+                    toy = load_toy(args.toyFile, n2ll)
+                    n2ll.setToy(toy, hyp_for_fit)
+
                 # data
-                if args.data:
+                elif args.data:
                     if (not unbinned_dataloaders) and (not binned_dataloaders):
                         raise ValueError("You asked for a data fit, but did not define any dataset in your config. Exiting!")
                     n2ll.setObservation(unbinned_dataloaders, binned_dataloaders, ignore_weights=ignore_weights)
@@ -2614,21 +2888,27 @@ if __name__ == "__main__":
                     if rotated:
                         raise NotImplementedError
 
-                    if len(args.asimov) % 2 != 0:
-                        raise RuntimeError(
-                            f"--asimov expects pairs PAR VAL (even number of tokens), got: {args.asimov}"
-                        )
-
                     asimov_kwargs = {}
-                    for i in range(0, len(args.asimov), 2):
-                        par = args.asimov[i]
-                        try:
-                            val = float(args.asimov[i + 1])
-                        except ValueError as e:
+                    # express declaration of all POIs set to 0.0
+                    if args.asimov and args.asimov[0] == "sm":
+                        print("setting Asimov for all POIs to 0 (SM)")
+                        for param in hyp.POIs:
+                            asimov_kwargs[param.name] = 0.0
+                    else:
+                        if len(args.asimov) % 2 != 0:
                             raise RuntimeError(
-                                f"--asimov value for '{par}' must be a float, got '{args.asimov[i+1]}'"
-                            ) from e
-                        asimov_kwargs[par] = val
+                                f"--asimov expects pairs PAR VAL (even number of tokens), got: {args.asimov}"
+                            )
+
+                        for i in range(0, len(args.asimov), 2):
+                            par = args.asimov[i]
+                            try:
+                                val = float(args.asimov[i + 1])
+                            except ValueError as e:
+                                raise RuntimeError(
+                                    f"--asimov value for '{par}' must be a float, got '{args.asimov[i+1]}'"
+                                ) from e
+                            asimov_kwargs[par] = val
 
                     asimov_h = hyp.cloneModify(**asimov_kwargs)
                     print(f"[opts] --asimov: setting Asimov hypothesis to {asimov_kwargs}")
@@ -2654,7 +2934,7 @@ if __name__ == "__main__":
                     verbosity=args.verbosity,
                 )
 
-                serialize_result(m, base, version, args, out_path)
+                serialize_result(m, base, version, args, out_path, toy_info=toy_info)
                 fit = json.load(open(out_path))
 
             print("Best -2logL =", fit["fval"])

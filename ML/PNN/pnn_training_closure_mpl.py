@@ -120,6 +120,12 @@ for i, spec in enumerate(bp_specs):
 
     base.setFeatures(J["features"])
 
+    selection = J.get("selection", None)
+    selection_features = J.get("selection_features", [])
+    if selection:
+        print("Applying selection '%s' with features %s", selection, selection_features)
+        base.addSelection(selection, selection_features)
+        
     remove = list(spec.get("removeweights", []) or [])
     add    = list(spec.get("addweights", []) or [])
 
@@ -317,7 +323,6 @@ def iterate_epoch(shard_limit=None):
             yield Xs, Ws
             continue
 
-        # evaluating on 'final_eval' partition only
         # follow structure used in training code
         Xs_eval, Ws_eval = [], []
         for L, X, w, O in zip(loaders, Xs, Ws, Os):

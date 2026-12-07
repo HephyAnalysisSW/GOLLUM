@@ -19,6 +19,7 @@ p.add_argument("config", help="Path to global YAML config")
 p.add_argument("--job", default=None, help="ICP job id to run")
 p.add_argument("--overwrite", action="store_true", help="Overwrite saved ICP?")
 p.add_argument("--small", action="store_true", help="Only first shard, for debugging")
+p.add_argument("--n_split", type=int, help="Set the number of shards of the overall sample")
 args = p.parse_args()
 
 # ---------------- load cfg ----------------
@@ -34,9 +35,9 @@ if args.job is None:
     if not jobs:
         print("No ICP jobs found in YAML.")
         sys.exit(0)
-    script = os.path.basename(__file__)
+    #script = os.path.basename(__file__)
     for j in jobs:
-        print(f"python {script} {args.config} --job {j['id']}".strip())
+        print(f"python {__file__} {args.config} --job {j['id']}".strip())
     sys.exit(0)
 
 # ---------------- resolve job ----------------

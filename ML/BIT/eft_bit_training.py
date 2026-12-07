@@ -13,6 +13,8 @@ import common.syncer as syncer
 import common.yaml_loader as yaml_loader
 
 from data.RandomSplitter import RandomSplitter
+from data.UIDSplitter import UIDSplitter
+import math
 from eft.EFTWeightInterface import EFTWeightInterface
 
 from tqdm import trange, tqdm
@@ -27,7 +29,9 @@ p.add_argument("--small", action="store_true", help="Only first shard for debugg
 p.add_argument("--max_n_files", action="store",type=int, default=None, help="Only this numbe of files.")
 p.add_argument("--profile", action="store_true", help="Do CPU profiling?")
 p.add_argument("--gpu", action="store_true", help="Use GPU-accelerated binned split training backend.")
-p.add_argument("--every", default=5, type=int, help="When to plot (plot if tree_index % every == 0). Set <=0 to disable.")
+p.add_argument("--every", type=int, help="When to plot (plot if tree_index % every == 0). Set <=0 to disable.")
+p.add_argument("--debug", action="store_true", help="Plot training loss for individual terms.")
+p.add_argument("--i_ensemble", type=int, default=None, help="Which ensemble member to train (requires n_ensemble in the job).")
 args = p.parse_args()
 
 
@@ -55,9 +59,13 @@ def list_and_exit():
     if args.overwrite: flags.append("--overwrite")
     if args.small:     flags.append("--small")
     if args.every is not None: flags.append(f"--every {args.every}")
-    script = os.path.basename(__file__)
     for j in jobs:
-        print(f"python {script} {args.config} {' '.join(flags)} --job {j['id']}")
+        n_ensemble = j.get("n_ensemble")
+        if n_ensemble:
+            for i_ensemble in range(n_ensemble):
+                print(f"python {__file__} {args.config} {' '.join(flags)} --job {j['id']} --i_ensemble {i_ensemble}")
+        else:
+            print(f"python {__file__} {args.config} {' '.join(flags)} --job {j['id']}")
     sys.exit(0)
 
 if args.job is None:
@@ -66,6 +74,14 @@ if args.job is None:
 J = next((j for j in (CFG.get("jobs") or []) if j.get("id") == args.job), None)
 if J is None or J.get("type") != "bit":
     raise RuntimeError(f"Job '{args.job}' not found or not type 'bit'.")
+
+n_ensemble = J.get("n_ensemble")
+if args.i_ensemble is not None and not n_ensemble:
+    raise RuntimeError(f"--i_ensemble given but job '{args.job}' has no n_ensemble.")
+if n_ensemble and args.i_ensemble is None:
+    raise RuntimeError(f"Job '{args.job}' has n_ensemble={n_ensemble}; pass --i_ensemble to select a member.")
+if n_ensemble and not (0 <= args.i_ensemble < n_ensemble):
+    raise RuntimeError(f"--i_ensemble={args.i_ensemble} out of range for n_ensemble={n_ensemble}.")
 
 # ---------------- resolve loader ----------------
 samples_mod = importlib.import_module(module_samples)
@@ -85,10 +101,10 @@ elif args.small:
     print(f"Reduced number of training files from {before} to {len(L._all_files)} for --small")
 
 runtime_cfg = J.get("runtime", {}) or {}
-materialization_n_split = int(runtime_cfg.get("materialization_n_split", 50))
-if materialization_n_split > 1 and len(L._all_files) > 1:
+n_split = int(runtime_cfg.get("n_split", 1))
+if n_split > 1 and len(L._all_files) > 1:
     before_split = len(L)
-    L.set_n_split(materialization_n_split)
+    L.set_n_split(n_split)
     print(
         f"Using {len(L)} file shards for training-data materialization "
         f"(was {before_split}, files={len(L._all_files)})"
@@ -124,20 +140,96 @@ SPLIT_CFG = (J.get("splitting") or {})
 split_enabled  = bool(SPLIT_CFG.get("enabled", False))
 split_type     = SPLIT_CFG.get("type", "random")
 split_seed     = int(SPLIT_CFG.get("seed", 0))
-split_fraction = float(SPLIT_CFG.get("fraction", 0.5))
 splitter = None
 
 if split_enabled:
-    if split_type != "random":
-        raise RuntimeError(f"Unsupported splitting.type='{split_type}'. Only 'random' is implemented.")
-    splitter = RandomSplitter(fraction=split_fraction, seed=split_seed)
-    print(f"[SPLIT] enabled=True type={split_type} seed={split_seed} fraction={split_fraction}")
+
+    if split_type == "random":
+        split_fraction = float(SPLIT_CFG.get("fraction", 0.5))
+        splitter = RandomSplitter(fraction=split_fraction, seed=split_seed)
+        print(f"[SPLIT] enabled=True type={split_type} seed={split_seed} fraction={split_fraction}")
+
+    elif split_type == "uid":
+
+        uid_fields    = SPLIT_CFG.get("uid_fields", ["run", "luminosityBlock", "event"])
+        uid_seed      = split_seed
+        uid_n_buckets = int(SPLIT_CFG.get("n_buckets", 10000))
+        uid_scheme    = (SPLIT_CFG.get("scheme") or {})
+
+        splitter = UIDSplitter(
+            uid_fields=tuple(uid_fields),
+            seed=uid_seed,
+            n_buckets=uid_n_buckets,
+        )
+
+        # build bucket intervals EXACTLY like PNN
+        keys  = list(uid_scheme.keys())
+        fracs = [float((uid_scheme[k] or {}).get("fraction", 0.0)) for k in keys]
+
+        sizes = [int(math.floor(f * uid_n_buckets)) for f in fracs]
+        sizes[-1] += uid_n_buckets - sum(sizes)
+
+        uid_intervals = {}
+        lo = 0
+        for k, sz in zip(keys, sizes):
+            uid_intervals[k] = (lo, lo + int(sz))
+            lo += int(sz)
+
+        bit_train_key = "pnn_train"
+        bit_val_key   = "pnn_val"
+        train_interval = uid_intervals[bit_train_key]
+        val_interval   = uid_intervals[bit_val_key]
+
+        print(f"[SPLIT] enabled=True fields={uid_fields} seed={uid_seed} n_buckets={uid_n_buckets}")
+        print(f"[SPLIT] scheme intervals: {uid_intervals}")
+        print(f"[SPLIT] BIT train split '{bit_train_key}' -> {train_interval}")
+        print(f"[SPLIT] BIT val   split '{bit_val_key}' -> {val_interval}")
+    else:
+        raise RuntimeError(f"Unsupported splitting.type='{split_type}'. Only 'random' and 'uid' is implemented.")
+
+if args.i_ensemble is not None and split_type != "uid":
+    raise RuntimeError(
+        f"--i_ensemble requires splitting.type='uid' (ensemble members reshuffle the "
+        f"pnn_train/pnn_val pool), got '{split_type}'."
+    )
+
+# ---------------- ensemble member reshuffling ----------------
+# Each ensemble member gets its own random partition of the pnn_train+pnn_val pool,
+# using a member-dependent seed. c2st_*/final_eval buckets are untouched: the pool
+# (m_tr | m_va) is preserved event-for-event, only re-split within itself.
+member_splitter = None
+member_val_hi = None
+if args.i_ensemble is not None:
+    member_splitter = UIDSplitter(
+        uid_fields=tuple(uid_fields),
+        seed=split_seed + 1000 * (args.i_ensemble + 1),
+        n_buckets=uid_n_buckets,
+    )
+    n_train_buckets = train_interval[1] - train_interval[0]
+    n_val_buckets   = val_interval[1] - val_interval[0]
+    member_val_hi   = int(round(uid_n_buckets * n_val_buckets / (n_train_buckets + n_val_buckets)))
+    print(f"[ENSEMBLE] member={args.i_ensemble} seed={member_splitter.seed} val_hi={member_val_hi}")
 
 # ---------------- EFT target interface ----------------
 eft = EFTWeightInterface(J.get("eft", {}).get("parameters", []))
 combos = list(eft.combinations)
-base_points = list(eft.base_points)
 combo_to_col = {tuple(sorted(comb)): i for i, comb in enumerate(combos)}
+
+base_point_choice = J.get("base_point_choice")
+if base_point_choice:
+    # standard base points + SM
+    if base_point_choice == "sm":
+        base_points = list(eft.base_points_sm)
+    # modified list of base points (inc. SM)
+    elif base_point_choice == "alt":
+        base_points = list(eft.base_points_alt)
+    # standard base points + modified list of basis points (inc. SM)
+    elif base_point_choice == "all":
+        base_points =  list(eft.base_points) + list(eft.base_points_alt)
+    else:
+        raise RuntimeError(f"Basepoint definition in config {base_point_choice} not available")
+else:
+    base_points = list(eft.base_points)
 
 
 def weight_views(weight_matrix):
@@ -146,7 +238,12 @@ def weight_views(weight_matrix):
 # features / observers
 needed_observers = list(eft.required_observers)
 
-L.setFeatures(J["features"], observer_names=needed_observers)
+if split_enabled and split_type=='uid':
+    # keeping only needed derivatives + variables used for UID spliting
+    L.setFeatures(J["features"], observer_names=needed_observers+list(uid_fields))
+else:
+    L.setFeatures(J["features"], observer_names=needed_observers)
+
 feat_names = list(getattr(L, "feature_names", []) or [])
 if not feat_names:
     raise RuntimeError("Loader has no feature_names.")
@@ -157,24 +254,49 @@ print(L)
 # ---------------- collect all data (single pass) ----------------
 def iterate_all(shard_limit=None):
     """
-    Yields per-shard arrays PLUS an optional deterministic keep mask.
+    Yields per-shard arrays PLUS optional deterministic masks.
     - Always yields X,G,w
-    - If split_enabled: also yields m_keep with the same length as X
+    - If split_enabled and split_type 'random': also yields m_keep with the same length as X
+    - If split_enabled and split_type 'uid': also yields (m_tr, m_va) boolean masks with same length as X
     """
     n_shards = len(L)
     if args.small: n_shards = 1
     if shard_limit is not None: n_shards = min(n_shards, shard_limit)
 
+    on2idx = {n: i for i, n in enumerate(obs_names)}
+
+    if split_enabled and split_type=='uid':
+        
+        uid_idx = [on2idx[f] for f in uid_fields]
+        lo_tr, hi_tr = train_interval
+        lo_va, hi_va = val_interval
+
     for shard in range(n_shards):
         X, G, w = L.materialize(shard=shard, what="fow")
         if split_enabled:
-            m_keep = splitter.mask(len(X), shard=shard)
-            yield (
-                X.astype(np.float32, copy=False),
-                G.astype(np.float32, copy=False),
-                w.astype(np.float32, copy=False),
-                m_keep,
-            )
+            if split_type=='random':
+                m_keep = splitter.mask(len(X), shard=shard)
+                yield (
+                    X.astype(np.float32, copy=False),
+                    G.astype(np.float32, copy=False),
+                    w.astype(np.float32, copy=False),
+                    m_keep,
+                )
+            if split_type=='uid':
+                O_uid = G[:, uid_idx]  # shape (N, len(uid_fields))
+                m_tr = splitter.mask_from_np(O_uid, list(uid_fields), lo_tr, hi_tr)
+                m_va = splitter.mask_from_np(O_uid, list(uid_fields), lo_va, hi_va)
+                if member_splitter is not None:
+                    pool = m_tr | m_va
+                    m_va = pool & member_splitter.mask_from_np(O_uid, list(uid_fields), 0, member_val_hi)
+                    m_tr = pool & ~m_va
+                yield (
+                        X.astype(np.float32, copy=False),
+                        G.astype(np.float32, copy=False),
+                        w.astype(np.float32,   copy=False),
+                        m_tr,
+                        m_va,
+                    )
         else:
             yield (
                 X.astype(np.float32, copy=False),
@@ -193,18 +315,39 @@ materialize_pbar = tqdm(
 )
 
 if split_enabled:
-    for X, G, w, m_keep in materialize_pbar:
-        deriv_w = eft.make_weight_matrix(G, obs_names, w)
-        if np.any(m_keep):
-            Xs_tr.append(X[m_keep])
-            targets_tr.append(deriv_w[m_keep])
 
-    if not Xs_tr:
-        raise RuntimeError("Random splitting removed all training events. Increase splitting.fraction.")
+    if split_type == 'random':
+        for X, G, w, m_keep in materialize_pbar:
+            deriv_w = eft.make_weight_matrix(G, obs_names, w)
+            if np.any(m_keep):
+                Xs_tr.append(X[m_keep])
+                targets_tr.append(deriv_w[m_keep])
 
-    X_train   = np.concatenate(Xs_tr, axis=0) if len(Xs_tr) > 1 else Xs_tr[0]
-    DER_train = np.concatenate(targets_tr, axis=0) if len(targets_tr) > 1 else targets_tr[0]
-    X_valid, DER_valid = None, None
+        if not Xs_tr:
+            raise RuntimeError("Random splitting removed all training events. Increase splitting.fraction.")
+
+        X_train   = np.concatenate(Xs_tr, axis=0) if len(Xs_tr) > 1 else Xs_tr[0]
+        DER_train = np.concatenate(targets_tr, axis=0) if len(targets_tr) > 1 else targets_tr[0]
+        X_valid, DER_valid = None, None
+    
+    elif split_type=='uid':
+        for X, G, w, m_tr, m_va in materialize_pbar:
+            deriv_w = eft.make_weight_matrix(G, obs_names, w)
+
+            if np.any(m_tr):
+                Xs_tr.append(X[m_tr])
+                targets_tr.append(deriv_w[m_tr])
+            
+            if np.any(m_va):
+                Xs_va.append(X[m_va])
+                targets_va.append(deriv_w[m_va])
+
+        X_train   = np.concatenate(Xs_tr, axis=0) if len(Xs_tr) > 1 else Xs_tr[0]
+        DER_train = np.concatenate(targets_tr, axis=0) if len(targets_tr) > 1 else targets_tr[0]
+
+        X_valid   = np.concatenate(Xs_va, axis=0) if len(Xs_va) > 1 else Xs_va[0]
+        DER_valid = np.concatenate(targets_va, axis=0) if len(targets_va) > 1 else targets_va[0]       
+
 else:
     Xs, targets_acc = [], []
     for X, G, w in materialize_pbar:
@@ -247,7 +390,10 @@ def _build_plot_context(X_train, training_weights_train, feat_names, cfg_base, J
     if args.postfix is not None:
         train += ("_" + args.postfix)
 
-    out_dir = os.path.join(user.plot_directory, "BIT", cfg_base, J["id"], train)
+    if args.i_ensemble is not None:
+        out_dir = os.path.join(user.plot_directory, "BIT", cfg_base, J["id"], f"ensemble_{args.i_ensemble}", train)
+    else:
+        out_dir = os.path.join(user.plot_directory, "BIT", cfg_base, J["id"], train)
     os.makedirs(out_dir, exist_ok=True)
 
     feat_cfgs = []
@@ -421,7 +567,7 @@ def plot_bit_training_root(bit, t, X_train, training_weights_train, feat_names, 
 
     dy = ROOT.TH1F(f"dy_{t}", "", 1, 0, 1)
     dy.SetLineColor(ROOT.kGray + 2); dy.SetLineWidth(2)
-    leg.AddEntry(dy, "yield (SM, scaled)", "l")
+    leg.AddEntry(dy, "yield (generation point, scaled)", "l")
     keep.append(dy)
 
     leg.Draw()
@@ -442,7 +588,15 @@ def plot_bit_training_root(bit, t, X_train, training_weights_train, feat_names, 
 # ---------------- build & train BIT ----------------
 cfg_base = os.path.join(CFG.get("version", "default"), J['region'])
 model_dir = os.path.join(user.model_directory, cfg_base, "BIT", J["id"])
+plot_dir = os.path.join(user.plot_directory, "BIT", cfg_base, J["id"])
+if args.i_ensemble is not None:
+    member = f"ensemble_{args.i_ensemble}"
+    model_dir = os.path.join(model_dir, member)
+    plot_dir = os.path.join(plot_dir, member)
 os.makedirs(model_dir, exist_ok=True)
+
+# loss history and its plot go to the plot directory, not the model directory
+os.makedirs(plot_dir, exist_ok=True)
 
 model_path = os.path.join(model_dir, J.get("output", {}).get("filename", "BIT.pkl"))
 if args.small:
@@ -457,13 +611,13 @@ bit = None
 start_tree = 0
 boost_weights = None
 
-def bit_ratio_mse_loss(bit, X, truth_weights, max_n_tree: int) -> float:
+def bit_ratio_mse_losses(bit, X, truth_weights, max_n_tree: int) -> float:
     """
     Loss in ratio space:
       r_true(der) = w_der / w0
       r_pred(der) = bit.predict(...)
 
-    Return: average over derivatives of weighted MSE in ratio space.
+    Return: weighted MSE for each of the derivatives in ratio space.
     Event weight for averaging: |w0|.
     Uses truth_weights keys to define the derivative list, then aligns to bit.predict columns.
     """
@@ -509,7 +663,7 @@ def bit_ratio_mse_loss(bit, X, truth_weights, max_n_tree: int) -> float:
         mse = np.average((r_pred - r_true) ** 2, weights=w_abs)
         losses.append(mse)
 
-    return float(np.mean(losses))
+    return losses
 
 
 def _tree_summary(root, feat_names):
@@ -531,16 +685,25 @@ bins_train = None
 if model_cfg.get("split_mode") == "binned":
     cut_sample_rows = int(model_cfg.get("cut_sample_rows", len(X_train)))
     cut_sample_rows = max(1, min(cut_sample_rows, len(X_train)))
-    global_cuts = NumbaMultiNode._compute_global_quantile_cuts(
-        X_train,
-        int(model_cfg.get("n_bins", 256)),
-        cut_sample_rows=cut_sample_rows,
-    )
+    if model_cfg.get("quantile_bins", False):
+        global_cuts = NumbaMultiNode._compute_global_quantile_cuts(
+            X_train,
+            int(model_cfg.get("n_bins", 256)),
+            cut_sample_rows=cut_sample_rows,
+        )
+    else:
+        global_cuts = NumbaMultiNode._compute_global_uniform_cuts(
+            X_train,
+            int(model_cfg.get("n_bins", 256)),
+            cut_sample_rows=cut_sample_rows,
+        )
     bins_train = NumbaMultiNode._quantize_feature_matrix(X_train, global_cuts)
     tqdm.write(
         f"[BINS] built global cuts once: rows={cut_sample_rows} "
         f"features={global_cuts.shape[0]} bins={global_cuts.shape[1] + 1}"
     )
+
+print(f"{model_cfg.get('learning_rate')=}")
 
 # ---- load / resume from model_path directly ----
 if not args.overwrite and os.path.exists(model_path):
@@ -595,6 +758,10 @@ if bit is None:
     bit = MultiBoostedInformationTree(**model_cfg)
     boost_weights = training_weights_train.copy()
 
+# store the point the interface expanded around, so the fit reads the point the
+# BIT was actually trained with rather than re-deriving it from GENERATION_POINT
+bit.expansion_point = eft.reference_point
+
 # If training needed but weights missing, start from truth
 if boost_weights is None and len(bit.trees) < bit.n_trees:
     boost_weights = training_weights_train.copy()
@@ -605,13 +772,34 @@ enable_plots = bool(rt.get("training_plots", False))
 plot_ctx = _build_plot_context(X_train, training_weights_train, feat_names, cfg_base, J) if enable_plots else None
 
 # ---------------- loss history ----------------
-loss_trees = []
-train_losses = []
-valid_losses = []  # if no valid -> store np.nan
+# loss_history.txt is appended to per tree (not batched in memory), so a crash
+# mid-run never loses history, and a resumed run continues the same file
+# instead of overwriting it.
+loss_txt = os.path.join(model_dir, "loss_history.txt")
+loss_txt_all_terms = os.path.join(model_dir, "loss_history_all_terms.txt")
 best_valid_loss = float("inf")
 best_tree = -1
 best_model_path = os.path.join(model_dir, "BIT_best.pkl")
 best_weights_path = os.path.join(model_dir, "BIT_best.weights.pkl")  # 可选
+best_txt = os.path.join(model_dir, "best_checkpoint.txt")
+
+resuming = start_tree > 0
+
+# resume the historical BEST if one was recorded, so a resumed run does not
+# treat its first (already-trained) tree as automatically the best
+if resuming and os.path.exists(best_txt):
+    with open(best_txt, "r") as f:
+        line = f.read().strip()
+    if line:
+        t, v = line.split()[:2]
+        best_tree = int(t)
+        best_valid_loss = float(v)
+        tqdm.write(f"[RESUME] Found previous BEST: tree={best_tree}, valid_loss={best_valid_loss:.6g} (from {best_txt})")
+
+# start a fresh loss_history.txt only on a fresh run; a resumed run appends
+if not resuming or not os.path.exists(loss_txt):
+    with open(loss_txt, "w") as f:
+        f.write("# tree\ttrain_loss\tvalid_loss\n")
 
 if len(bit.trees) < bit.n_trees:
 
@@ -684,18 +872,29 @@ if len(bit.trees) < bit.n_trees:
 
         # ---------------- TRAIN LOSS (metric) ----------------
         # Disabled to avoid a full extra predict(X_train) pass every epoch.
-        train_loss = float("nan")
+        if args.debug and X_train is not None:
+            train_losses = bit_ratio_mse_losses(
+                bit=bit,
+                X=X_train,
+                truth_weights=training_weights_train,
+                max_n_tree=len(bit.trees),   # == n_tree + 1
+            )
+        else:
+            train_losses = float("nan")
 
         # ---------------- VALID LOSS (metric) ----------------
         if X_valid is not None:
-            valid_loss = bit_ratio_mse_loss(
+            valid_losses = bit_ratio_mse_losses(
                 bit=bit,
                 X=X_valid,
                 truth_weights=training_weights_valid,
                 max_n_tree=len(bit.trees),   # == n_tree + 1
             )
-            tqdm.write(f"[LOSS] tree={len(bit.trees):04d} valid_loss={valid_loss:.6g}")
-
+           
+            # track largest validation loss
+            valid_loss = np.mean(valid_losses)
+            tqdm.write(f"[LOSS] tree={len(bit.trees):04d} mean valid_loss={valid_loss:.6g}")
+            
             # ---------------- save BEST on valid ----------------
             if np.isfinite(valid_loss) and (valid_loss < best_valid_loss):
                 best_valid_loss = float(valid_loss)
@@ -710,17 +909,42 @@ if len(bit.trees) < bit.n_trees:
                 with open(tmpw, "wb") as f:
                     pickle.dump(boost_weights, f, protocol=pickle.HIGHEST_PROTOCOL)
                 os.replace(tmpw, best_weights_path)
+                with open(best_txt, "w") as f:
+                    f.write(f"{best_tree} {best_valid_loss:.12g}\n")
                 tqdm.write(f"[BEST] tree={best_tree:04d} valid_loss={best_valid_loss:.6g} -> {best_model_path}")
 
-        # ---------------- append loss history ----------------
+        # ---------------- append loss history (write immediately: survives a crash, and a
+        # resumed run continues the same file instead of losing the earlier trees) ----------------
         tree_now = len(bit.trees)
-        loss_trees.append(tree_now)
-        train_losses.append(float(train_loss))
-
-        if X_valid is not None:
-            valid_losses.append(float(valid_loss))
+        
+        if args.debug:
+            train_loss = np.mean(train_losses)
         else:
-            valid_losses.append(float("nan"))
+            train_loss = float("nan")
+        
+        with open(loss_txt, "a") as f:
+            f.write(f"{tree_now}\t{float(train_loss):.8e}\t{valid_loss:.8e}\n")
+        
+        with open(loss_txt_all_terms, "a") as f:
+            if tree_now == 1:
+                
+                if args.debug:
+                    header ="\t".join(f"train_loss_{tuple(sorted(der))}\tvalid_loss_{tuple(sorted(der))}" for der in bit.derivatives)
+                else:
+                    header ="train_loss\t"+"\t".join(f"valid_loss_{tuple(sorted(der))}" for der in bit.derivatives)
+                    
+                f.write(f"#tree\t{header}\n")
+            
+            line=f"{tree_now}\t"
+            for i_der, _ in enumerate(bit.derivatives):
+                if args.debug:
+                    line += f"{train_losses[i_der]:.6g}\t{valid_losses[i_der]:.6g}\t"
+                else:
+                    if i_der == 0:
+                        line += "nan\t"
+                    line += f"{valid_losses[i_der]:.6g}\t"
+
+            f.write(f"{line}\n")
 
         # update weights
         t1 = time.process_time()
@@ -768,31 +992,16 @@ if len(bit.trees) < bit.n_trees:
                 plot_ctx=plot_ctx,
             )
 
-    # ---------------- save loss history ----------------
-    loss_txt = os.path.join(model_dir, "loss_history.txt")
-    with open(loss_txt, "w") as f:
-        f.write("# tree\ttrain_loss\tvalid_loss\n")
-        for t, tr, va in zip(loss_trees, train_losses, valid_losses):
-            f.write(f"{t}\t{tr:.8e}\t{va:.8e}\n")
-    tqdm.write(f"[LOSS] wrote {loss_txt}")
-
     # ---------------- plot loss curves ----------------
-    plt.figure()
-    plt.plot(loss_trees, train_losses, label="train")
-    # only plot valid curve if at least one finite value exists
-    va_arr = np.array(valid_losses, dtype=float)
-    if np.isfinite(va_arr).any():
-        plt.plot(loss_trees, valid_losses, label="valid")
-    plt.xlabel("n_trees")
-    plt.ylabel("ratio_mse_loss")
-    plt.grid(True, which="both", linestyle="--", linewidth=0.5)
-    plt.legend()
+    # loss_txt already holds the full history (this run plus any resumed runs before
+    # it, since it is appended to per tree, not overwritten). Read it back rather than
+    # keeping a parallel in-memory copy, so the plot always matches the file on disk.
+    from ML.BIT.plot_bit_losses import plot_bit_losses, plot_bit_losses_all_terms
+    plot_bit_losses(plot_dir, loss_txt)
+    if args.debug:
+        plot_bit_losses_all_terms(plot_dir, loss_txt_all_terms)
 
-    loss_pdf = os.path.join(model_dir, "loss_history.pdf")
-    plt.tight_layout()
-    plt.savefig(loss_pdf, dpi=500)
-    plt.close()
-    tqdm.write(f"[LOSS] wrote {loss_pdf}")
+    tqdm.write(f"[LOSS] wrote loss PDFs")
 
     # After last training: keep weights file, print filename
     szz = os.path.getsize(weights_path) / (1024.0 * 1024.0)
@@ -803,4 +1012,5 @@ else:
         szz = os.path.getsize(weights_path) / (1024.0 * 1024.0)
         tqdm.write(f"Kept boosting weights snapshot -> {weights_path} ({szz:.1f} MB)")
 
+open(f"{model_dir}/done","w")
 print("Done.")

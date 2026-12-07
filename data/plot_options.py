@@ -182,8 +182,8 @@ plot_options = {
     "tr_antinu_phi"               : { 'binning': [26,  -pi,   pi],   'tex': '#phi(#bar{#nu})',             'logY': False },
     "tr_antinu_mass"              : { 'binning': [50,   0,   100],   'tex': 'M(#bar{#nu})',                'logY': True  },
 
-    "tr_ttbar_pt"                 : { 'binning': [20,   0,  1000],   'tex': 'p_{T}(t#bar{t})',             'logY': True  },
-    "tr_ttbar_mass"               : { 'binning': [50, 300,  3500],   'tex': 'M(t#bar{t})',                 'logY': True  },
+    "tr_ttbar_pt"                 : { 'binning': [50,   0,  2000],   'tex': 'p_{T}(t#bar{t})',             'logY': True  },
+    "tr_ttbar_mass"               : { 'binning': [50, 300,  2500],   'tex': 'M(t#bar{t})',                 'logY': True  },
     "tr_ttbar_eta"                : { 'binning': [26,  -2.6,  2.6],  'tex': '#eta(t#bar{t})',              'logY': False },
     "tr_ttbar_phi"                : { 'binning': [26,  -pi,  pi],    'tex': '#phi(t#bar{t})',              'logY': False },
     "tr_ttbar_y"                  : { 'binning': [26,  -2.6,  2.6],  'tex': 'y(t#bar{t})',                 'logY': False },
@@ -243,6 +243,29 @@ plot_options = {
     "Generator_id2"               : { 'binning': [26,  -5,    21],   'tex': 'PDGID(2)',                    'logY': False },
 
     "x"                           : { 'binning': [20,   0,     1],   'tex': 'x',                           'logY': False },
+
+    # variables added for EFT analysis
+    "lepMinus_pt":        {"binning": [30, 20, 500],    "tex": "p_{T}(l^{-})",           "logY": True},
+    "lepMinus_eta":       {"binning": [24, -2.6, 2.6],  "tex": "#eta(l^{-})",            "logY": False},
+    "lepMinus_phi":       {"binning": [24, -pi, pi],    "tex": "#phi(l^{-})",            "logY": False},
+    "lepPlus_pt":         {"binning": [30, 20, 500],    "tex": "p_{T}(l^{+})",           "logY": True},
+    "lepPlus_eta":        {"binning": [24, -2.6, 2.6],  "tex": "#eta(l^{+})",            "logY": False},
+    "lepPlus_phi":        {"binning": [24, -pi, pi],    "tex": "#phi(l^{+})",            "logY": False},
+    "dilep_dPhi":       {"binning": [24, 0, pi],      "tex": "#Delta#phi(ll)",         "logY": False},
+    "dilep_absDPhi":       {"binning": [24, 0, pi],      "tex": "#Delta#phi(ll)",         "logY": False},    
+    "bjet0_pt":            {"binning": [30, 30, 800],    "tex": "p_{T}(b_{0})",           "logY": True},
+    "bjet0_eta":           {"binning": [24, -2.6, 2.6],  "tex": "#eta(b_{0})",            "logY": False},
+    "bjet1_pt":            {"binning": [30, 30, 800],    "tex": "p_{T}(b_{1})",           "logY": True},
+    "bjet1_eta":           {"binning": [24, -2.6, 2.6],  "tex": "#eta(b_{1})",            "logY": False},
+    "bjet0_phi":           {"binning": [24, -pi, pi],    "tex": "#phi(b_{0})",            "logY": False},
+    "bjet1_phi":           {"binning": [24, -pi, pi],    "tex": "#phi(b_{1})",            "logY": False},
+    "dibjet_dPhi":       {"binning": [24, 0, pi],      "tex": "#Delta#phi(jj)",         "logY": False},
+    "dibjet_dEta":       {"binning": [24, 0, 4],       "tex": "#Delta#eta(jj)",         "logY": False},
+    "dibjet_pt":         {"binning": [30, 0, 700],     "tex": "p_{T}(bb)",              "logY": True},
+    "dibjet_mass":       {"binning": [30, 0, 1000],    "tex": "M(bb)",                  "logY": True},         
+    "pseudo_mtt":       {"binning": [30, 300, 1500],  "tex": "M(llbb)",                "logY": True},
+    "max_obj_pair_pt":  {"binning": [30, 0, 800],     "tex": "max p_{T}(obj pair)",    "logY": True},
+    "era":              {"binning": [5, 0, 5],     "tex": "int(era)",    "logY": False},
 }
 
 def get_sample_legend(sample_id: str) -> str:
@@ -251,6 +274,9 @@ def get_sample_legend(sample_id: str) -> str:
         return "Total Bkg."
     
     if "TTLep" in sample_id:
+        return r"t#bar{t} (2l)"
+    
+    if "TT01j2l_EFT" in sample_id:
         return r"t#bar{t} (2l)"
     
     if "SingleTop" in sample_id:

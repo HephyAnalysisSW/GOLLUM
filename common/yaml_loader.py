@@ -326,7 +326,7 @@ def _apply_defaults_and_checks(cfg: dict):
             if "binning" not in j:
                 j["binning"] = default_binning
 
-        if jtyp not in {"scaler", "pnn", "bit", "classifier"}:
+        if jtyp not in {"scaler", "pnn", "dnn_c2st", "bit", "classifier"}:
             continue
         
         # removing this will allow e.g. classifiers with BDT
@@ -508,6 +508,35 @@ def _normalize_cfg_binning(job_binning):
             raise RuntimeError(f"Binning edges must be 1D with >=2 entries for axis '{nm}'.")
         edges.append(arr)
     return tuple(axes), edges
+
+def _load_binned_calibration(job, outdir, jid, derivatives):
+    """Load a BIT job's binned calibration factors, or None if the job declares none.
+
+    The file name comes from ``runtime.binned_calib_factors`` and is resolved relative
+    to the job's own model directory, where ``calibration_plots.py --calibrate`` writes it.
+    """
+    import pickle
+
+    fname = (job.get("runtime", {}) or {}).get("binned_calib_factors")
+    if not fname:
+        return None
+
+    from ML.Calibration.binned_calibration import check_calibration_covers_derivatives
+
+    path = os.path.join(outdir, fname)
+    if not os.path.exists(path):
+        raise RuntimeError(
+            f"BIT {jid}: runtime.binned_calib_factors names '{fname}' but {path} does not exist. "
+            f"Derive it with: python ML/Calibration/calibration_plots.py <config> --job {jid} "
+            "--partition c2st_train --calibrate"
+        )
+    with open(path, "rb") as f:
+        calibration = pickle.load(f)
+
+    check_calibration_covers_derivatives(calibration, derivatives, f"BIT {jid} ({path})")
+    print(f"[OK] BIT {jid}  binned calibration -> {path}")
+    return calibration
+
 
 # --- surrogate loader ------------
 def load_surrogates(cfg, config_path, overwrite=False):
@@ -703,17 +732,47 @@ def load_surrogates(cfg, config_path, overwrite=False):
 
         elif jtyp == "bit":
             outdir = os.path.join(user.model_directory, base, "BIT", jid)
-            fname  = (job.get("output", {}) or {}).get("filename", "BIT.pkl")
-            path   = os.path.join(outdir, fname)
-            loaded = try_load_bit(path)
+
+            if cfg['jobs'][i_job].get('use_last', False):
+                fname  = (job.get("output", {}) or {}).get("filename", "BIT.pkl")
+            else:
+                fname = "BIT_best.pkl"
+
+            n_ensemble = cfg['jobs'][i_job].get('n_ensemble')
+            if n_ensemble:
+                paths = [os.path.join(outdir, f"ensemble_{i}", fname) for i in range(n_ensemble)]
+                missing_members = [i for i, p in enumerate(paths) if not os.path.exists(p)]
+                if not missing_members:
+                    from ML.BIT.NumbaBIT import MultiBITEnsemble
+                    loaded = MultiBITEnsemble(paths)
+                else:
+                    loaded = None
+                path = paths
+            else:
+                path   = os.path.join(outdir, fname)
+                loaded = try_load_bit(path)
+
             if loaded is not None:
                 print(f"[OK] BIT {jid}  -> {path}")
                 ok.append(jid)
                 cfg['jobs'][i_job]['predictor'] = loaded
-                cfg['jobs'][i_job]['predictor'].feature_names = cfg['jobs'][i_job]['features'] 
+                cfg['jobs'][i_job]['predictor'].feature_names = cfg['jobs'][i_job]['features']
+                # Binned calibration factors are optional, but if the job names them they
+                # must load -- silently fitting with uncalibrated predictions is worse
+                # than crashing. Kept outside try_load_bit, which swallows exceptions.
+                if n_ensemble is None:
+                    loaded.binned_calibration = _load_binned_calibration(job, outdir, jid, loaded.derivatives)
+                elif (job.get("runtime", {}) or {}).get("binned_calib_factors"):
+                    raise RuntimeError(
+                        f"BIT {jid}: binned calibration is not implemented for ensembles (n_ensemble={n_ensemble})."
+                    )
             else:
                 print(f"[MISS] BIT {jid}  (expected at {path})")
-                missing.append(f"python {ml_dir}/BIT/pdf_bit_training.py {cfg_full}{FLAGS} --job {jid}")
+                if n_ensemble:
+                    for i in missing_members:
+                        missing.append(f"python {ml_dir}/BIT/eft_bit_training.py {cfg_full}{FLAGS} --job {jid} --i_ensemble {i}")
+                else:
+                    missing.append(f"python {ml_dir}/BIT/pdf_bit_training.py {cfg_full}{FLAGS} --job {jid}")
 
         # ICH/ICPH binning consistency
         if jtyp in {"ich", "icph"} and cfg['jobs'][i_job].get("predictor") is not None:
