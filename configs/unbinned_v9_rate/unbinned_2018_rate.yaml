@@ -506,9 +506,9 @@ jobs:
       activation: relu
       initialize_zero: true
     optim:
-      epochs: 200
-      phaseout_epochs: 50
-      learning_rate: 0.001
+      epochs: 500
+      phaseout_epochs: 500
+      learning_rate: 0.00015
     runtime:
       n_split: 10
       rebin: 2
@@ -563,9 +563,9 @@ jobs:
       activation: relu
       initialize_zero: true
     optim:
-      epochs: 200
-      phaseout_epochs: 50
-      learning_rate: 0.001
+      epochs: 500
+      phaseout_epochs: 500
+      learning_rate: 0.00015
     runtime:
       n_split: 10
       rebin: 2
@@ -619,9 +619,9 @@ jobs:
       activation: relu
       initialize_zero: true
     optim:
-      epochs: 200
-      phaseout_epochs: 50
-      learning_rate: 0.001
+      epochs: 500
+      phaseout_epochs: 500
+      learning_rate: 0.00015
     runtime:
       n_split: 10
       rebin: 2
@@ -672,9 +672,9 @@ jobs:
       activation: relu
       initialize_zero: true
     optim:
-      epochs: 200
-      phaseout_epochs: 50
-      learning_rate: 0.001
+      epochs: 500
+      phaseout_epochs: 500
+      learning_rate: 0.00015
     runtime:
       n_split: 10
       rebin: 2
@@ -725,9 +725,9 @@ jobs:
       activation: relu
       initialize_zero: true
     optim:
-      epochs: 200
-      phaseout_epochs: 50
-      learning_rate: 0.001
+      epochs: 500
+      phaseout_epochs: 500
+      learning_rate: 0.00015
     runtime:
       n_split: 10
       rebin: 2
@@ -780,9 +780,9 @@ jobs:
       activation: relu
       initialize_zero: true
     optim:
-      epochs: 200
-      phaseout_epochs: 50
-      learning_rate: 0.001
+      epochs: 500
+      phaseout_epochs: 500
+      learning_rate: 0.00015
     runtime:
       n_split: 10
       rebin: 2
@@ -859,9 +859,9 @@ jobs:
       activation: relu
       initialize_zero: true
     optim:
-      epochs: 200
-      phaseout_epochs: 50
-      learning_rate: 0.001
+      epochs: 500
+      phaseout_epochs: 500
+      learning_rate: 0.00015
     runtime:
       n_split: 10
       rebin: 2
@@ -912,9 +912,9 @@ jobs:
       activation: relu
       initialize_zero: true
     optim:
-      epochs: 200
-      phaseout_epochs: 50
-      learning_rate: 0.001
+      epochs: 500
+      phaseout_epochs: 500
+      learning_rate: 0.00015
     runtime:
       n_split: 10
       rebin: 2
@@ -965,9 +965,9 @@ jobs:
       activation: relu
       initialize_zero: true
     optim:
-      epochs: 200
-      phaseout_epochs: 50
-      learning_rate: 0.001
+      epochs: 500
+      phaseout_epochs: 500
+      learning_rate: 0.00015
     runtime:
       n_split: 10
       rebin: 2
@@ -1018,9 +1018,9 @@ jobs:
       activation: relu
       initialize_zero: true
     optim:
-      epochs: 200
-      phaseout_epochs: 50
-      learning_rate: 0.001
+      epochs: 500
+      phaseout_epochs: 500
+      learning_rate: 0.00015
     runtime:
       n_split: 10
       rebin: 2
@@ -1067,9 +1067,9 @@ jobs:
       activation: relu
       initialize_zero: true
     optim:
-      epochs: 200
-      phaseout_epochs: 50
-      learning_rate: 0.001
+      epochs: 500
+      phaseout_epochs: 500
+      learning_rate: 0.00015
     runtime:
       n_split: 10
       rebin: 2
@@ -1115,9 +1115,9 @@ jobs:
       activation: relu
       initialize_zero: true
     optim:
-      epochs: 200
-      phaseout_epochs: 50
-      learning_rate: 0.001
+      epochs: 500
+      phaseout_epochs: 500
+      learning_rate: 0.00015
     runtime:
       n_split: 10
       rebin: 2
@@ -1162,9 +1162,9 @@ jobs:
       activation: relu
       initialize_zero: true
     optim:
-      epochs: 200
-      phaseout_epochs: 50
-      learning_rate: 0.001
+      epochs: 500
+      phaseout_epochs: 500
+      learning_rate: 0.00015
     runtime:
       n_split: 10
       rebin: 2
@@ -1209,9 +1209,9 @@ jobs:
       activation: relu
       initialize_zero: true
     optim:
-      epochs: 200
-      phaseout_epochs: 50
-      learning_rate: 0.001
+      epochs: 500
+      phaseout_epochs: 500
+      learning_rate: 0.00015
     runtime:
       n_split: 10
       rebin: 2
@@ -1256,9 +1256,9 @@ jobs:
       activation: relu
       initialize_zero: true
     optim:
-      epochs: 200
-      phaseout_epochs: 50
-      learning_rate: 0.001
+      epochs: 500
+      phaseout_epochs: 500
+      learning_rate: 0.00015
     runtime:
       n_split: 10
       rebin: 2
@@ -1303,9 +1303,9 @@ jobs:
       activation: relu
       initialize_zero: true
     optim:
-      epochs: 200
-      phaseout_epochs: 50
-      learning_rate: 0.001
+      epochs: 500
+      phaseout_epochs: 500
+      learning_rate: 0.00015
     runtime:
       n_split: 10
       rebin: 2
@@ -1352,9 +1352,9 @@ jobs:
       activation: relu
       initialize_zero: true
     optim:
-      epochs: 200
-      phaseout_epochs: 50
-      learning_rate: 0.001
+      epochs: 500
+      phaseout_epochs: 500
+      learning_rate: 0.00015
     runtime:
       n_split: 10
       rebin: 2
@@ -1399,9 +1399,9 @@ jobs:
       activation: relu
       initialize_zero: true
     optim:
-      epochs: 200
-      phaseout_epochs: 50
-      learning_rate: 0.001
+      epochs: 500
+      phaseout_epochs: 500
+      learning_rate: 0.00015
     runtime:
       n_split: 10
       rebin: 2
@@ -1446,9 +1446,9 @@ jobs:
       activation: relu
       initialize_zero: true
     optim:
-      epochs: 200
-      phaseout_epochs: 50
-      learning_rate: 0.001
+      epochs: 500
+      phaseout_epochs: 500
+      learning_rate: 0.00015
     runtime:
       n_split: 10
       rebin: 2
@@ -1493,9 +1493,9 @@ jobs:
       activation: relu
       initialize_zero: true
     optim:
-      epochs: 200
-      phaseout_epochs: 50
-      learning_rate: 0.001
+      epochs: 500
+      phaseout_epochs: 500
+      learning_rate: 0.00015
     runtime:
       n_split: 10
       rebin: 2
@@ -1540,9 +1540,9 @@ jobs:
       activation: relu
       initialize_zero: true
     optim:
-      epochs: 200
-      phaseout_epochs: 50
-      learning_rate: 0.001
+      epochs: 500
+      phaseout_epochs: 500
+      learning_rate: 0.00015
     runtime:
       n_split: 10
       rebin: 2
@@ -1589,9 +1589,9 @@ jobs:
       activation: relu
       initialize_zero: true
     optim:
-      epochs: 200
-      phaseout_epochs: 50
-      learning_rate: 0.001
+      epochs: 500
+      phaseout_epochs: 500
+      learning_rate: 0.00015
     runtime:
       n_split: 10
       rebin: 2
@@ -1636,9 +1636,9 @@ jobs:
       activation: relu
       initialize_zero: true
     optim:
-      epochs: 200
-      phaseout_epochs: 50
-      learning_rate: 0.001
+      epochs: 500
+      phaseout_epochs: 500
+      learning_rate: 0.00015
     runtime:
       n_split: 10
       rebin: 2
@@ -1683,9 +1683,9 @@ jobs:
       activation: relu
       initialize_zero: true
     optim:
-      epochs: 200
-      phaseout_epochs: 50
-      learning_rate: 0.001
+      epochs: 500
+      phaseout_epochs: 500
+      learning_rate: 0.00015
     runtime:
       n_split: 10
       rebin: 2
@@ -1730,9 +1730,9 @@ jobs:
       activation: relu
       initialize_zero: true
     optim:
-      epochs: 200
-      phaseout_epochs: 50
-      learning_rate: 0.001
+      epochs: 500
+      phaseout_epochs: 500
+      learning_rate: 0.00015
     runtime:
       n_split: 10
       rebin: 2
@@ -1777,9 +1777,9 @@ jobs:
       activation: relu
       initialize_zero: true
     optim:
-      epochs: 200
-      phaseout_epochs: 50
-      learning_rate: 0.001
+      epochs: 500
+      phaseout_epochs: 500
+      learning_rate: 0.00015
     runtime:
       n_split: 10
       rebin: 2
@@ -1824,9 +1824,9 @@ jobs:
       activation: relu
       initialize_zero: true
     optim:
-      epochs: 200
-      phaseout_epochs: 50
-      learning_rate: 0.001
+      epochs: 500
+      phaseout_epochs: 500
+      learning_rate: 0.00015
     runtime:
       n_split: 10
       rebin: 2
@@ -1871,9 +1871,9 @@ jobs:
       activation: relu
       initialize_zero: true
     optim:
-      epochs: 200
-      phaseout_epochs: 50
-      learning_rate: 0.001
+      epochs: 500
+      phaseout_epochs: 500
+      learning_rate: 0.00015
     runtime:
       n_split: 10
       rebin: 2
@@ -1918,9 +1918,9 @@ jobs:
       activation: relu
       initialize_zero: true
     optim:
-      epochs: 200
-      phaseout_epochs: 50
-      learning_rate: 0.001
+      epochs: 500
+      phaseout_epochs: 500
+      learning_rate: 0.00015
     runtime:
       n_split: 10
       rebin: 2
@@ -1966,9 +1966,9 @@ jobs:
       activation: relu
       initialize_zero: true
     optim:
-      epochs: 200
-      phaseout_epochs: 50
-      learning_rate: 0.001
+      epochs: 500
+      phaseout_epochs: 500
+      learning_rate: 0.00015
     runtime:
       n_split: 10
       rebin: 2
@@ -2013,9 +2013,9 @@ jobs:
       activation: relu
       initialize_zero: true
     optim:
-      epochs: 200
-      phaseout_epochs: 50
-      learning_rate: 0.001
+      epochs: 500
+      phaseout_epochs: 500
+      learning_rate: 0.00015
     runtime:
       n_split: 10
       rebin: 2
