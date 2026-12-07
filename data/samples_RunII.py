@@ -86,6 +86,8 @@ def _get_base() -> RDataLoader:
                 "btagSF_fixedWP_SF",
                 "lepEle_SF",
                 "lepMu_SF",
+                "trigger_SF",
+                "NNLO_rw_SF"
             ],
             feature_names=(
                 observables.TOP_KINEMATICS
@@ -103,45 +105,45 @@ def _get_base() -> RDataLoader:
         )
     return _base
 
-delphes_OBSERVERS = ["Generator_x1", "Generator_x2", "Generator_id1", "Generator_id2", "Generator_scalePDF", "tr_isvalid", "run", "luminosityBlock", "event"]
-tt2l_delphes = RDataLoader( 
-        input_paths=[ 
-            str(DELPHES_TT2L_DIRECTORY),
-            #"/scratch/rschoefbeck/TTLep_pow_selected/",
-            #"/scratch-cbe/users/robert.schoefbeck/TT2lUnbinned/nanoTuples/delphes/v1/TTLep_pow_selected/",
-            #"/scratch-cbe/users/robert.schoefbeck/TT2lUnbinned/nanoTuples/delphes/v1/TTLep_pow_selected/TTLep_pow_0.root",
-            #"/scratch-cbe/users/robert.schoefbeck/TT2lUnbinned/nanoTuples/delphes/v1/TTLep_pow_selected/TTLep_pow_1.root",
-            #"/scratch-cbe/users/robert.schoefbeck/TT2lUnbinned/nanoTuples/delphes/v1/TTLep_pow_selected/TTLep_pow_2.root",
-            #"/scratch-cbe/users/robert.schoefbeck/TT2lUnbinned/nanoTuples/delphes/v1/TTLep_pow_selected/TTLep_pow_3.root",
-            #"/scratch-cbe/users/robert.schoefbeck/TT2lUnbinned/nanoTuples/delphes/v1/TTLep_pow_selected/TTLep_pow_4.root",
-            ],
-    tree_name="Events",
-    branches=(
-        delphes_OBSERVERS 
-        + observables.TOP_KINEMATICS
-        + observables.LEPTON_KINEMATICS
-        + observables.ASYMMETRY
-    ),
-    selection=None,
-    n_split=1,
-    splitting_strategy="events",
-    strict_branches=True,
-    max_files=20,
-    weight_branches=[
-        "weight1fb",
-    ],
-    feature_names=(
-        observables.TOP_KINEMATICS
-        + observables.LEPTON_KINEMATICS
-        + observables.ASYMMETRY
-    ),
-    observer_names=delphes_OBSERVERS,
-    weight_rescale = 24.42,# 2016 lumi scale, based on total number of events
-)
-#tt2l_delphes.addSelection( "(lep1_pt>20) & (tr_isvalid>0) & (isOS>0) & (offZ>0)", required_branches = ["lep1_pt", "isOS", "offZ", "tr_isvalid"]) 
+# delphes_OBSERVERS = ["Generator_x1", "Generator_x2", "Generator_id1", "Generator_id2", "Generator_scalePDF", "tr_isvalid", "run", "luminosityBlock", "event"]
+# tt2l_delphes = RDataLoader( 
+#         input_paths=[ 
+#             str(DELPHES_TT2L_DIRECTORY),
+#             #"/scratch/rschoefbeck/TTLep_pow_selected/",
+#             #"/scratch-cbe/users/robert.schoefbeck/TT2lUnbinned/nanoTuples/delphes/v1/TTLep_pow_selected/",
+#             #"/scratch-cbe/users/robert.schoefbeck/TT2lUnbinned/nanoTuples/delphes/v1/TTLep_pow_selected/TTLep_pow_0.root",
+#             #"/scratch-cbe/users/robert.schoefbeck/TT2lUnbinned/nanoTuples/delphes/v1/TTLep_pow_selected/TTLep_pow_1.root",
+#             #"/scratch-cbe/users/robert.schoefbeck/TT2lUnbinned/nanoTuples/delphes/v1/TTLep_pow_selected/TTLep_pow_2.root",
+#             #"/scratch-cbe/users/robert.schoefbeck/TT2lUnbinned/nanoTuples/delphes/v1/TTLep_pow_selected/TTLep_pow_3.root",
+#             #"/scratch-cbe/users/robert.schoefbeck/TT2lUnbinned/nanoTuples/delphes/v1/TTLep_pow_selected/TTLep_pow_4.root",
+#             ],
+#     tree_name="Events",
+#     branches=(
+#         delphes_OBSERVERS 
+#         + observables.TOP_KINEMATICS
+#         + observables.LEPTON_KINEMATICS
+#         + observables.ASYMMETRY
+#     ),
+#     selection=None,
+#     n_split=1,
+#     splitting_strategy="events",
+#     strict_branches=True,
+#     max_files=20,
+#     weight_branches=[
+#         "weight1fb",
+#     ],
+#     feature_names=(
+#         observables.TOP_KINEMATICS
+#         + observables.LEPTON_KINEMATICS
+#         + observables.ASYMMETRY
+#     ),
+#     observer_names=delphes_OBSERVERS,
+#     weight_rescale = 24.42,# 2016 lumi scale, based on total number of events
+# )
+# #tt2l_delphes.addSelection( "(lep1_pt>20) & (tr_isvalid>0) & (isOS>0) & (offZ>0)", required_branches = ["lep1_pt", "isOS", "offZ", "tr_isvalid"]) 
 
-tt2l_delphes_RunII = copy.deepcopy(tt2l_delphes)
-tt2l_delphes_RunII.weight_rescale=24.12*137./16.81 # first scale to 2016 (=16.81/fb), then to RunII
+# tt2l_delphes_RunII = copy.deepcopy(tt2l_delphes)
+# tt2l_delphes_RunII.weight_rescale=24.12*137./16.81 # first scale to 2016 (=16.81/fb), then to RunII
 
 # ----------------------------------------------------------------------
 # Helpers
