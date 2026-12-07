@@ -417,7 +417,7 @@ class RDataLoader:
             if n not in ar.fields:
                 if self.strict_branches:
                     raise KeyError(f"Requested branch '{n}' not in array fields.")
-                cols.append(np.zeros(len(ar), dtype=np.float32))
+                cols.append(np.ones(len(ar), dtype=np.float32))
                 continue
             v = ar[n]
             t = ak.type(v)
