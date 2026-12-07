@@ -17,7 +17,7 @@ import observables
 from systematics_RunII import SYSTEMATICS
 import common.user as user
 from common.directories import (
-    DELPHES_TT2L_DIRECTORY,
+    #DELPHES_TT2L_DIRECTORY,
     SAMPLES_RUNII_BASE_DIRECTORY,
 )
 
