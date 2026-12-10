@@ -306,11 +306,13 @@ combinations    = [tuple(c) for c in J["combinations"]]
 hidden_layers   = J.get("model", {}).get("hidden_layers", [128, 128])
 activation      = J.get("model", {}).get("activation", "relu")
 initialize_zero = bool(J.get("model", {}).get("initialize_zero", False))
-epochs          = 500
-phaseout        = 500
-lr              = 1.5e-4
-l1              = float(J.get("optim", {}).get("l1", 0))
-l2              = float(J.get("optim", {}).get("l2", 0))
+optim_cfg       = J["optim"]
+epochs          = int(optim_cfg["epochs"])
+phaseout        = int(optim_cfg["phaseout_epochs"])
+lr              = float(optim_cfg["learning_rate"])
+weight_decay    = float(optim_cfg.get("weight_decay", 1e-4))  # AdamW decay; default is the former hard-coded value
+l1              = float(optim_cfg.get("l1", 0))
+l2              = float(optim_cfg.get("l2", 0))
 
 pnn = None
 model_dir = os.path.join(user.model_directory, cfg_base+("_for_debug" if args.for_debug else ""), "PNN", J["id"])
@@ -348,6 +350,7 @@ if pnn is None:
               n_epochs=epochs,
               n_epochs_phaseout=phaseout,
               initialize_zero=initialize_zero,
+              weight_decay=weight_decay,
               l1=l1,l2=l2)
 
 pnn.set_scaler(scaler_means, scaler_vars)

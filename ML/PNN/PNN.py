@@ -24,6 +24,7 @@ class PNN:
                  n_epochs=200,
                  n_epochs_phaseout=0,
                  initialize_zero=False,
+                 weight_decay=1e-4, # AdamW weight decay
                  l1=0, # L1 Regulator
                  l2=0, # L2 Regulator
                     ):
@@ -38,6 +39,7 @@ class PNN:
         self.n_epochs           = int(n_epochs)
         self.n_epochs_phaseout  = int(n_epochs_phaseout)
         self.initialize_zero    = bool(initialize_zero)
+        self.weight_decay       = float(weight_decay)
         self.l1                 =float(l1)
         self.l2                 =float(l2)
 
@@ -72,8 +74,7 @@ class PNN:
         # model
         self.model = self._build_model()
         
-        self.optimizer = tf.keras.optimizers.Adam(learning_rate=self.learning_rate)
-        self.optimizer = tf.keras.optimizers.AdamW(learning_rate=self.learning_rate, weight_decay=1e-4)
+        self.optimizer = tf.keras.optimizers.AdamW(learning_rate=self.learning_rate, weight_decay=self.weight_decay)
 
         # scaler placeholders (optionally set via set_scaler)
         self.feature_means     = None
@@ -198,6 +199,7 @@ class PNN:
             n_epochs=self.n_epochs,
             n_epochs_phaseout=self.n_epochs_phaseout,
             initialize_zero=self.initialize_zero,
+            weight_decay=self.weight_decay,
             feature_means=self.feature_means,
             feature_variances=self.feature_variances,
             icp_bias=None if self._icp_bias is None else self._icp_bias.numpy(),
@@ -217,7 +219,7 @@ class PNN:
             "parameters","combinations","base_points","input_dim",
             "hidden_layers","activation","learning_rate","n_epochs",
             "n_epochs_phaseout","initialize_zero"
-        ]})
+        ]}, weight_decay=payload.get("weight_decay", 1e-4))  # artifacts saved before this field used 1e-4
         if payload.get("feature_means") is not None:
             p.set_scaler(payload["feature_means"], payload["feature_variances"])
 

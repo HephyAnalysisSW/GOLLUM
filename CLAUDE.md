@@ -203,3 +203,17 @@ These look wrong to a fresh reader but are correct for this codebase — don't "
 - **POI space vs. x-space**: the POIs (`c0`, `c1`, ...) are coefficients of the PDF basis functions, not directly physical. Mapping to x-space requires applying the parametrization. Don't conflate POI scans with PDF scans.
 - **POD basis ordering**: the rotated POD basis eigenvector indices are ordered by expected sensitivity (most sensitive first). Truncation decisions should be framed in terms of expected sensitivity (proportional to eigenvalue).
 - **Asimov vs. data fits**: `classifier.asimov` in the likelihood config sets which sample is used as pseudo-data in Asimov mode (`TTLep_pow_<era>`). Real data fits use `Data_<era>`. The Asimov sample should always match the signal class sample.
+
+## Analysis note (AN-26-069)
+
+The paths for the CMS analysis note (AN) for this analysis are in `CLAUDE.local.md`.
+
+When I ask to add something to the internal note / AN / note:
+
+1. Read the `CLAUDE.md` and `CLAUDE.local.md` of the AN repo
+   first. They are outside this project, so they are not loaded automatically. They describe the
+   note structure, writing conventions, figures, references, how to build and the git workflow.
+2. Take the content from the code and plots, then edit, build and commit in the AN repo as those files say.
+
+I want you to add motivation, physics and plots whenever they exist. Only add content from the code that is necessary to understand the plots.
+Anything that is ambiguous, you ask.

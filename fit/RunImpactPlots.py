@@ -206,12 +206,6 @@ if __name__ == "__main__":
         action="store_true",
         help="Prepare Slurm scripts for per-nuisance step1+impact jobs and exit",
     )
-    p.add_argument(
-        '--conda',
-        type=str,
-        help='location of conda.sh path',
-        default='/software/f2022/software/anaconda3/2023.03/etc/profile.d/conda.sh')
-    
     args = p.parse_args()
 
     import common.yaml_loader as yaml_loader 
@@ -230,12 +224,12 @@ if __name__ == "__main__":
     version = str(cfg.get("version", "v0"))
     overwrite_fit = (args.overwrite == "fit") or (args.overwrite == "all")
     overwrite_cache = args.overwrite == "all"
-    conda_path = args.conda
 
     hyp  = lh.build_hypothesis_from_likelihood(like_info, name="SR")
 
     rotated = bool(args.rotate)
     hyp_for_fit = Rotated(hyp, args.rotate, name="Fisher-basis") if rotated else hyp
+    hyp_for_fit_ref = hyp_for_fit
 
     base_list = []
     for config_path in args.configs:
@@ -269,15 +263,13 @@ if __name__ == "__main__":
     if args.prepareSlurmJobs:
         if args.step != "step1":
             raise ValueError(f"It only makes sense to set up SLURM jobs for step1. Currently {args.step=}")
+        if overwrite_cache:
+            raise ValueError("--overwrite all would make every array task rewrite the shared cache at once; build the cache first or use --overwrite fit.")
         from slurm_utils import prepare_slurm_jobs, get_base_command
-        base_cmd = get_base_command()
-        prepare_slurm_jobs(
-            hyp_for_fit=hyp_for_fit,
-            base_cmd=base_cmd,
-            base=base,
-            version=version,
-            conda_path=conda_path
-        )
+        # parametersForImpacts are skipped in step1, so they get no array task
+        nuisance_names = [p_.name for p_ in hyp_for_fit.nuisances
+                          if p_.name not in args.parametersForImpacts.split(",")]
+        prepare_slurm_jobs(nuisance_names, get_base_command(), base, version)
         print("Slurm job files prepared. Exiting.")
         sys.exit(0)
 
@@ -312,9 +304,10 @@ if __name__ == "__main__":
     n2ll.prepare_runtime()
 
     output_directory = os.path.join(user.output_directory, f"impacts_{base}_{version}{suffix}")
+    os.makedirs(output_directory,exist_ok=True)
 
     if args.step == "step0":
-        out_path = os.path.join(output_directory, "impacts_initial_fit.json")
+        out_path = os.path.join(output_directory, "initial_fit.json")
         if os.path.exists(out_path) and (not overwrite_fit):
             print(f"Fit result in {out_path} already exists and did not ask to overwrite, skipping.")
             sys.exit(0)
@@ -335,7 +328,7 @@ if __name__ == "__main__":
             n2ll.setAsimov( pck.load( inf )  ) 
         
         # We now get the results from the previous fit 
-        in_path = os.path.join(output_directory, "impacts_initial_fit.json")
+        in_path = os.path.join(output_directory, "initial_fit.json")
         with open(in_path) as inf: 
             initial_fit=json.load( inf )
             initial_fit_dict = fit_result_to_dict(initial_fit)
@@ -373,7 +366,7 @@ if __name__ == "__main__":
             
     elif args.step == "step2": 
         # Results from the first fit
-        in_path = os.path.join(output_directory, "impacts_initial_fit.json")
+        in_path = os.path.join(output_directory, "initial_fit.json")
 
         with open(in_path) as inf: 
             initial_fit=json.load( inf )
@@ -420,12 +413,12 @@ if __name__ == "__main__":
                 return ret 
                 
             try: 
-                impacts_up.append( get_impacts_for_nuisance( os.path.join(output_directory, f"impacts_{param_name}_up.json")))
+                impacts_up.append( get_impacts_for_nuisance( os.path.join(output_directory, f"{param_name}_up.json")))
             except FileNotFoundError:
                 print(f"Warning: up variation for {param_name} not found")
                 impacts_up.append( [0. for _ in parametersForImpacts])
             try:
-                impacts_dn.append( get_impacts_for_nuisance( os.path.join(output_directory, f"impacts_{param_name}_down.json")))
+                impacts_dn.append( get_impacts_for_nuisance( os.path.join(output_directory, f"{param_name}_down.json")))
             except FileNotFoundError:
                 print(f"Warning: down variation for {param_name} not found")
                 impacts_dn.append( [0. for _ in parametersForImpacts])

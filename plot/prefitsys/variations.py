@@ -4,9 +4,12 @@ variations = OrderedDict( {
     'nominal'      : {},
     'alphaS'       : {'remove_weight':None, 'weight_up': 'pdf_alphas_up', 'weight_down':'pdf_alphas_dn'}, 
     'ren'          : {'remove_weight':None, 'weight_up': 'scale_ren2p0_fac1p0', 'weight_down':'scale_ren0p5_fac1p0'}, 
+    'ren_nnlo'          : {'remove_weight': None, 'weight_up': 'NNLO_rw_SF_ren2p0_fac1p0', 'weight_down':'NNLO_rw_SF_ren0p5_fac1p0'}, 
     'fac'          : {'remove_weight':None, 'weight_up': 'scale_ren1p0_fac2p0', 'weight_down':'scale_ren1p0_fac0p5'}, 
+    'fac_nnlo'          : {'remove_weight': None, 'weight_up': 'NNLO_rw_SF_ren1p0_fac2p0', 'weight_down':'NNLO_rw_SF_ren1p0_fac0p5'},  
     'isr'          : {'remove_weight':None, 'weight_up': 'shower_isr2p0_fsr1p0', 'weight_down':'shower_isr0p5_fsr1p0'}, 
-    'fsr'          : {'remove_weight':None, 'weight_up': 'shower_isr1p0_fsr2p0', 'weight_down':'shower_isr1p0_fsr0p5'}, 
+    'fsr'          : {'remove_weight':None, 'weight_up': 'shower_isr1p0_fsr2p0', 'weight_down':'shower_isr1p0_fsr0p5'},
+    'hdamp'        : {'remove_weight':None, 'weight_up': 'hdamp_SFUp', 'weight_down':'hdamp_SFDn'},
 
     'res0_2016APV' : {'sys_up': 'CMS_res_j_0_2016APV_up', 'sys_down':'CMS_res_j_0_2016APV_down', 'eras':['2016APV']},
     'res1_2016APV' : {'sys_up': 'CMS_res_j_1_2016APV_up', 'sys_down':'CMS_res_j_1_2016APV_down', 'eras':['2016APV']},
@@ -72,13 +75,16 @@ variations = OrderedDict( {
     'btag_l'       : {'removeweight':'btagSF_fixedWP_SF', 'weight_up': 'btagSF_fixedWP_SF__CMS_eff_b_light_SFUp', 'weight_down':'btagSF_fixedWP_SF__CMS_eff_b_light_SFDn'}, 
     'pu'           : {'removeweight':'Pileup_SF', 'weight_up': 'Pileup_SFUp', 'weight_down':'Pileup_SFDn'}, 
     'l1pre'        : {'removeweight':'L1PreFiringWeight_Nom', 'weight_up':'L1PreFiringWeight_Up', 'weight_down':'L1PreFiringWeight_Dn'},
+
+    'trig'        : {'remove_weight':None, 'weight_up': 'trigger_SF_CMS_trig_SFUp', 'weight_down':'trigger_SF_CMS_trig_SFDn'},
     
     })
 
 syst_groups = {
     'MODELING': [ 'alphaS', 'ren', 'fac', 'isr', 'fsr', 
+                 'ren_nnlo', 'fac_nnlo', 'hdamp'
     ],
-    'EXPERIMENTAL': [ 'Ele', 'Mu', 'btag_b', 'btag_l', 'l1pre', 'pu',
+    'EXPERIMENTAL': [ 'Ele', 'Mu', 'btag_b', 'btag_l', 'l1pre', 'pu', 'trig'
     ],
     'JER': [
         'res0_2016APV', 'res1_2016APV', 'res2_2016APV', 'res3_2016APV', 'res4_2016APV', 'res5_2016APV', 
