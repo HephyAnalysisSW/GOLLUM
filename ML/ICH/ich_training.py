@@ -130,8 +130,13 @@ else:
 job_cfg = J.get("pdf", {}) or J.get("eft", {}) or {}
 derivative_provider = derivative_providers.build_derivative_provider(J)
 
-# features / observers
-obs_names += list(derivative_provider.required_observers)
+if derivative_provider:
+    variables = derivative_provider.parameters
+    combinations = derivative_provider.combinations
+    obs_names += list(derivative_provider.required_observers)
+else: # nominal-only ICH (no pdf/eft block): a single histogram of the nominal yield
+    variables = []
+    combinations = [()]
 
 L.setFeatures(feat_names, observer_names=obs_names)
 
@@ -178,8 +183,8 @@ if ich is None or args.overwrite:
     t0 = time.time()
 
     ich = InclusiveCrosssectionHistogram(
-        variables=derivative_provider.parameters,
-        combinations=derivative_provider.combinations,
+        variables=variables,
+        combinations=combinations,
         axis_names=axis_names,
         bin_edges=bin_edges,
         process=loader_name,
