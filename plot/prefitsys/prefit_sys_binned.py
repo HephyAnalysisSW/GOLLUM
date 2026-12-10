@@ -25,7 +25,7 @@ from variations import variations  # OrderedDict
 # CLI options (parse_known_args so IPython/Jupyter extra args don't break)
 # -----------------------------------------------------------------------------
 p = argparse.ArgumentParser(description="Prefit plots with syst band (subsettable)")
-p.add_argument("--plot_directory", default="v2-3-2_tr_isvalid_isOS_offZ",
+p.add_argument("--plot_directory", default="v4_tr_isvalid_isOS_offZ",
                help="String-based selection")
 p.add_argument("--variation", nargs="+", default=None,
                help="Subset of systematics to run (space-separated). 'nominal' is always included. "
