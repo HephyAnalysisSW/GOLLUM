@@ -41,9 +41,9 @@ likelihood:
             - id: TTLep_pow_2017
               sample: TTLep_pow_2017
               POI:
-                job: bit_NG_PDF4LHC21_6_TTLep_pow_2017 
+                job: bit_NG_PDF4LHC21_7_TTLep_pow_2017 
                 type: bit
-                parameters: [c0, c1, c2, c3, c4, c5]
+                parameters: [c0, c1, c2, c3, c4, c5, c6]
 
               systematics:
                 - id: signal_strength
@@ -86,7 +86,6 @@ likelihood:
                 - id: Scales
                   type: pnn
                   job: pnn_TTLep_pow_2017_scales_nnlo
-                  shape_only: true
                   parameters: [nu_mu_ren_nnlo, nu_mu_fac_nnlo]
                 - id: ShowerISR
                   type: pnn
@@ -180,10 +179,14 @@ likelihood:
                   type: pnn
                   job: pnn_TTLep_pow_2017_CMS_scale_j_Regrouped_RelativeSample_2017
                   parameters: [nu_CMS_scale_j_Regrouped_RelativeSample_2017]
-                - id: Uncl
+                - id: hdamp
                   type: pnn
-                  job: pnn_TTLep_pow_2017_Uncl
-                  parameters: [nu_Uncl]
+                  job: pnn_TTLep_pow_2017_hdamp_quad
+                  parameters: [nu_hdamp]
+                - id: trigSF
+                  type: pnn
+                  job: pnn_TTLep_pow_2017_trigSF_quad
+                  parameters: [nu_trigSF]
 
             - id: SingleTop_2017
               sample: SingleTop_2017
@@ -447,14 +450,14 @@ jobs:
     output:
       filename: "tfmc_2017_SB.pkl"
 
-  - id: bit_NG_PDF4LHC21_6_TTLep_pow_2017
+  - id: bit_NG_PDF4LHC21_7_TTLep_pow_2017
     type: bit
     region: SR_2017
     process: TTLep_pow_2017
     selection: null               # optional extra selection layered on top
     numba: True
     pdf:
-      pdf_n: [1,2,3,4,5,6]
+      pdf_n: [1,2,3,4,5,6,7]
       pdf_type: PODBasis
       pdf_basis: gluon_POD_nongluon_PDF4LHC21 
     model:
@@ -468,7 +471,7 @@ jobs:
     runtime:
       training_plots: true        # keep if you want training plots
     output:
-      filename: "BIT_NG_PDF4LHC21_6_TTLep_pow_2017.pkl"
+      filename: "BIT_NG_PDF4LHC21_7_TTLep_pow_2017.pkl"
 
   - id: scaler_TTLep_pow_2017
     type: scaler
@@ -805,6 +808,108 @@ jobs:
     extras:
       use_scaler: scaler_TTLep_pow_2017
       use_icp: icp_TTLep_pow_2017_BTag_l
+
+  - id: icp_TTLep_pow_2017_hdamp_quad
+    type: icp
+    region: SR_2017
+    parameters: [nu_hdamp]
+    combinations: [[nu_hdamp], [nu_hdamp, nu_hdamp]]
+    base_points:
+    - coords: [-1.0]
+      loader: TTLep_pow_2017
+      addweights: ["hdamp_SFDn"]
+    - coords: [0.0]
+      loader: TTLep_pow_2017
+      nominal: true
+    - coords: [1.0]
+      loader: TTLep_pow_2017
+      addweights: ["hdamp_SFUp"]
+    train_ratio: true
+    output:
+      filename: icp_TTLep_pow_2017_hdamp_quad.pkl
+
+  - id: pnn_TTLep_pow_2017_hdamp_quad
+    type: pnn
+    region: SR_2017
+    parameters: [nu_hdamp]
+    combinations: [[nu_hdamp], [nu_hdamp, nu_hdamp]]
+    base_points:
+    - coords: [-1.0]
+      loader: TTLep_pow_2017
+      addweights: ["hdamp_SFDn"]
+    - coords: [0.0]
+      loader: TTLep_pow_2017
+      nominal: true
+    - coords: [1.0]
+      loader: TTLep_pow_2017
+      addweights: ["hdamp_SFUp"]
+    model:
+      hidden_layers:
+      - 128
+      - 128
+      activation: relu
+      initialize_zero: true
+    optim:
+      epochs: 500
+      phaseout_epochs: 500
+      learning_rate: 0.00015
+    runtime:
+      n_split: 10
+      rebin: 2
+    extras:
+      use_scaler: scaler_TTLep_pow_2017
+      use_icp: icp_TTLep_pow_2017_hdamp_quad
+
+  - id: icp_TTLep_pow_2017_trigSF_quad
+    type: icp
+    region: SR_2017
+    parameters: [nu_trigSF]
+    combinations: [[nu_trigSF], [nu_trigSF, nu_trigSF]]
+    base_points:
+    - coords: [-1.0]
+      loader: TTLep_pow_2017
+      addweights: ["trigger_SF_CMS_trig_SFDn"]
+    - coords: [0.0]
+      loader: TTLep_pow_2017
+      nominal: true
+    - coords: [1.0]
+      loader: TTLep_pow_2017
+      addweights: ["trigger_SF_CMS_trig_SFUp"]
+    train_ratio: true
+    output:
+      filename: icp_TTLep_pow_2017_trigSF_quad.pkl
+
+  - id: pnn_TTLep_pow_2017_trigSF_quad
+    type: pnn
+    region: SR_2017
+    parameters: [nu_trigSF]
+    combinations: [[nu_trigSF], [nu_trigSF, nu_trigSF]]
+    base_points:
+    - coords: [-1.0]
+      loader: TTLep_pow_2017
+      addweights: ["trigger_SF_CMS_trig_SFDn"]
+    - coords: [0.0]
+      loader: TTLep_pow_2017
+      nominal: true
+    - coords: [1.0]
+      loader: TTLep_pow_2017
+      addweights: ["trigger_SF_CMS_trig_SFUp"]
+    model:
+      hidden_layers:
+      - 128
+      - 128
+      activation: relu
+      initialize_zero: true
+    optim:
+      epochs: 500
+      phaseout_epochs: 500
+      learning_rate: 0.00015
+    runtime:
+      n_split: 10
+      rebin: 2
+    extras:
+      use_scaler: scaler_TTLep_pow_2017
+      use_icp: icp_TTLep_pow_2017_trigSF_quad
 
   - id: icp_TTLep_pow_2017_scales_nnlo
     type: icp
