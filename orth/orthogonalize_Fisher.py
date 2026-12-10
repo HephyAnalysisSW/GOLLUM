@@ -31,9 +31,9 @@ from data.plot_options import plot_options
 p = argparse.ArgumentParser(
     description="Build Fisher eigenbasis in POI space and make diagnostic plots."
 )
-p.add_argument("config", help="Path to global YAML config")
+p.add_argument("configs", nargs="+", help="Path to global YAML config")
+p.add_argument("--base", help="Base name for fit result and cache directories")
 p.add_argument("--plot_directory", default="FI-orth", help="plot sub-directory")
-p.add_argument("--cache-root", default=None, help="Override cache root (optional)")
 p.add_argument("--overwrite", action="store_true", help="Overwrite caches")
 p.add_argument("--fi-step-scale", type=float, default=1e-4,
                help="Step scale for Fisher binned/penalty finite differences")
@@ -44,9 +44,27 @@ n_sigma_plot = 0.2
 # ------------------------------------------------------------------
 # Load config and surrogates
 # ------------------------------------------------------------------
-cfg = yaml_loader.load_yaml(args.config)
-yaml_loader.print_summary(cfg, args.config, yaml_loader._INCLUDE_TRACE)
-yaml_loader.load_surrogates(cfg, args.config, overwrite=False)
+# doing it this way, since print_summary and load_surrogates
+# use the path of the configs to give info to the user
+list_configs = []
+for config_path in args.configs:
+    aux_cfg = yaml_loader.load_yaml(config_path)
+    yaml_loader.print_summary(aux_cfg, config_path, yaml_loader._INCLUDE_TRACE)
+    yaml_loader.load_surrogates(aux_cfg, config_path, overwrite=False)
+
+    list_configs.append(aux_cfg)
+
+cfg = yaml_loader.combine_configs(list_configs)
+
+# base from mangling together configs or given by user
+base_list = []
+for config_path in args.configs:
+    base_list.append(os.path.splitext(os.path.basename(config_path))[0])
+
+base = "_".join(base_list) 
+
+if args.base:
+    base = args.base
 
 like_info = load_likelihood(cfg)
 hyp = build_hypothesis_from_likelihood(like_info, name="SR")
@@ -92,12 +110,8 @@ factory = samples_mod.Factory(
 n2ll = N2LLExtensions(
     like_info,
     factory=factory,
-    cache_subdir=os.path.join(
-        "NN2LCache",
-        str(cfg.get("version", "v0")),
-        os.path.splitext(os.path.basename(args.config))[0],
-    ),
-    cache_root=args.cache_root,
+    cache_subdir=os.path.join("NN2LCache", base, cfg["version"]),
+    cache_root=None,
     overwrite=args.overwrite,
     splitting_cfg=(cfg.get("defaults") or {}).get("splitting"),
 )
@@ -186,12 +200,11 @@ for j, r in enumerate(lam_rel):
 out_dir = getattr(user, "output_directory", "./outputs")
 os.makedirs(out_dir, exist_ok=True)
 
-base_name = os.path.splitext(os.path.basename(args.config))[0]
-rot_path_json = os.path.join(out_dir, f"eigen_basis_{base_name}_{cfg['version']}.json")
-rot_path_npz = os.path.join(out_dir, f"eigen_basis_{base_name}_{cfg['version']}.npz")
+rot_path_json = os.path.join(out_dir, f"eigen_basis_{base}_{cfg['version']}.json")
+rot_path_npz = os.path.join(out_dir, f"eigen_basis_{base}_{cfg['version']}.npz")
 
 payload = {
-    "config": os.path.basename(args.config),
+    "config": base,
     "poi_order": poi_names,
     "basis_labels": labels_d,
     "M": M.tolist(),
@@ -223,7 +236,7 @@ plot_directory = os.path.join(
     user.plot_directory,
     args.plot_directory,
     cfg['version'],
-    os.path.splitext(os.path.basename(args.config))[0],
+    base,
 )
 os.makedirs(plot_directory, exist_ok=True)
 
@@ -357,8 +370,8 @@ for k, lam in enumerate(evals):
 
 c_eig.Update()
 
-eig_plot_png = os.path.join(plot_directory, f"eigen_basis_{base_name}_{cfg['version']}.png")
-eig_plot_pdf = os.path.join(plot_directory, f"eigen_basis_{base_name}_{cfg['version']}.pdf")
+eig_plot_png = os.path.join(plot_directory, f"eigen_basis_{base}_{cfg['version']}.png")
+eig_plot_pdf = os.path.join(plot_directory, f"eigen_basis_{base}_{cfg['version']}.pdf")
 c_eig.SaveAs(eig_plot_png)
 c_eig.SaveAs(eig_plot_pdf)
 
