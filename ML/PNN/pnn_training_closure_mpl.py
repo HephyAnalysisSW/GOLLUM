@@ -281,7 +281,16 @@ except Exception as e:
     raise RuntimeError(f"Failed to load PNN from {model_dir}") from e
 print("Success!")
 
-pnn.set_scaler(scaler_means, scaler_vars)
+# keep the training-time scaler stored in the PNN payload (what the fit uses); the config scaler may have been
+# retrained since (e.g. symlinked older PNNs), so only fall back to it for artifacts saved without a scaler
+if pnn.feature_means is None:
+    print("PNN payload has no scaler; using the config scaler.")
+    pnn.set_scaler(scaler_means, scaler_vars)
+else:
+    mean_shift = np.max(np.abs(np.asarray(scaler_means) - pnn.feature_means) / np.sqrt(pnn.feature_variances))
+    width_ratio = np.sqrt(np.asarray(scaler_vars) / pnn.feature_variances)
+    print(f"Using the PNN's stored training scaler. Config scaler differs by max |mean shift|/sigma={mean_shift:.4f}, "
+          f"sigma ratio in [{width_ratio.min():.4f}, {width_ratio.max():.4f}]")
 
 icp_id = J["extras"].get("use_icp", None)
 if icp_id:
@@ -791,6 +800,62 @@ def make_pnn_chi2_plots():
         plt.close(fig)
 
         feature_keep[feat] = True
+
+def write_validation_summary():
+    """Write a plain-text summary (loss stats + per-feature closure metrics) next to the closure plots."""
+
+    summary_dir = os.path.join(
+        user.plot_directory,
+        "PNN_training_closure",
+        cfg_base + ("_for_debug" if args.for_debug else ""),
+        J["id"] + ("_shape" if args.shape_only else ""),
+    )
+    os.makedirs(summary_dir, exist_ok=True)
+    summary_path = os.path.join(summary_dir, "summary.txt")
+
+    lines = [f"# PNN validation summary: job={J['id']} config={args.config}"]
+    lines.append(f"# parameters: {', '.join(param_names)}")
+
+    # loss curve: epoch lr train_loss valid_loss
+    loss_path = os.path.join(model_dir, "loss_curve.txt")
+    loss_table = np.loadtxt(loss_path, comments="#", ndmin=2)
+    best_epoch = int(np.argmin(loss_table[:, 3]))
+    lines.append("\n[loss]")
+    lines.append(f"n_epochs={len(loss_table)} best_epoch={int(loss_table[best_epoch, 0])} "
+                 f"best_val_loss={loss_table[best_epoch, 3]:.4f} train_loss_at_best={loss_table[best_epoch, 2]:.4f} "
+                 f"val_minus_train_at_best={loss_table[best_epoch, 3] - loss_table[best_epoch, 2]:.4f} "
+                 f"last_val_loss={loss_table[-1, 3]:.4f} last_lr={loss_table[-1, 1]:.2e}")
+
+    # closure: prediction vs truth per base point and feature, stat. errors from truth sum(w^2)
+    lines.append("\n[closure] per base point and feature (nominal base point skipped)")
+    lines.append("# yield_ratio = sum(pred)/sum(truth); chi2_ndf over bins with truth error > 0; "
+                 "max_pull = max |pred-truth|/err; max_rel_dev = max |pred/truth-1| over bins with rel. stat. error < 5%")
+    lines.append(f"{'base_point':<16}{'feature':<28}{'yield_ratio':>12}{'chi2_ndf':>10}{'max_pull':>10}{'max_rel_dev':>13}")
+    for i_bp, coords in enumerate(base_points):
+        if i_bp == nom_idx:
+            continue
+        for feat in plot_feats:
+            truth = true_h[feat][:, i_bp]
+            pred = pred_h[feat][:, i_bp]
+            err = np.sqrt(true_h2[feat][:, i_bp])
+            valid = err > 0
+            if not np.any(valid):
+                raise RuntimeError(f"No filled bins for feature {feat} at base point {coords}")
+            pulls = (pred[valid] - truth[valid]) / err[valid]
+            precise = valid & (err / np.where(truth != 0, np.abs(truth), np.nan) < 0.05)
+            max_rel_dev = np.max(np.abs(pred[precise] / truth[precise] - 1.0)) if np.any(precise) else float("nan")
+            lines.append(f"{nu_tex_from_coords(coords):<16}{feat:<28}{pred.sum() / truth.sum():>12.4f}"
+                         f"{np.sum(pulls ** 2) / max(1, valid.sum()):>10.3f}{np.max(np.abs(pulls)):>10.2f}{max_rel_dev:>13.4f}")
+
+    with open(summary_path, "w") as summary_file:
+        summary_file.write("\n".join(lines) + "\n")
+
+    syncer.file_sync_storage.append(summary_path)
+
+    print(f"Wrote validation summary: {summary_path}")
+
+
+write_validation_summary()
 
 make_pnn_closure_plots()
 

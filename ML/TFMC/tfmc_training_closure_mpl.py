@@ -266,6 +266,60 @@ def make_feature_plot(
     plt.close(fig)
 
 
+def write_validation_summary(
+    args: argparse.Namespace,
+    job: dict[str, Any],
+    model_dir: str,
+    plot_dir: str,
+    class_names: list[str],
+    plot_features: list[str],
+    truth_counts: dict[str, np.ndarray],
+    truth_sumw2: dict[str, np.ndarray],
+    pred_counts: dict[str, np.ndarray],
+    residual_sumw2: dict[str, np.ndarray],
+    event_counts: dict[str, np.ndarray],
+    min_events_per_bin: int = 20,
+) -> None:
+    """Write summary.txt (loss stats + per-feature, per-class DCR closure metrics) next to the plots.
+
+    Pulls use the empirical sampling variance of (pred - truth), sum w^2 (y - pred)^2, which is ~1 per bin
+    for a correct model. The truth sum w^2 would overstate it (by 1/(1-p) for the dominant class).
+    """
+    summary_path = os.path.join(plot_dir, "summary.txt")
+    loss_table = np.loadtxt(os.path.join(model_dir, "loss_curve.txt"), comments="#", ndmin=2)
+    best_row = int(np.argmin(loss_table[:, 3]))  # columns: epoch lr train_loss val_loss
+
+    lines = [f"# TFMC validation summary: job={job['id']} config={args.config}", f"# classes: {', '.join(class_names)}"]
+    lines.append("\n[loss]")
+    lines.append(f"n_epochs={len(loss_table)} best_epoch={int(loss_table[best_row, 0])} "
+                 f"best_val_loss={loss_table[best_row, 3]:.4f} train_loss_at_best={loss_table[best_row, 2]:.4f} "
+                 f"val_minus_train_at_best={loss_table[best_row, 3] - loss_table[best_row, 2]:.4f} "
+                 f"last_val_loss={loss_table[-1, 3]:.4f} last_lr={loss_table[-1, 1]:.2e}")
+    lines.append("\n[closure] per class and feature, DCR histograms on the held-out c2st partition")
+    lines.append(f"# yield_ratio = sum(pred)/sum(truth); chi2_ndf, max_pull use sigma^2 = sum w^2 (y-pred)^2 over bins with "
+                 f">= {min_events_per_bin} events; max_rel_dev = max |pred/truth-1| over bins with rel. truth stat. error < 5%")
+    lines.append(f"{'class':<34}{'feature':<28}{'yield_ratio':>12}{'chi2_ndf':>10}{'max_pull':>10}{'max_rel_dev':>13}")
+    for class_idx, class_name in enumerate(class_names):
+        for feature in plot_features:
+            truth = truth_counts[feature][:, class_idx]
+            pred = pred_counts[feature][:, class_idx]
+            sigma = np.sqrt(residual_sumw2[feature][:, class_idx])
+            valid = (sigma > 0) & (event_counts[feature] >= min_events_per_bin)
+            if not np.any(valid):
+                raise RuntimeError(f"No usable bins for class {class_name}, feature {feature}")
+            pulls = (pred[valid] - truth[valid]) / sigma[valid]
+            truth_err = np.sqrt(truth_sumw2[feature][:, class_idx])
+            precise = (truth != 0) & (truth_err < 0.05 * np.abs(truth))
+            max_rel_dev = np.max(np.abs(pred[precise] / truth[precise] - 1.0)) if np.any(precise) else float("nan")
+            lines.append(f"{class_name:<34}{feature:<28}{pred.sum() / truth.sum():>12.4f}"
+                         f"{np.sum(pulls ** 2) / valid.sum():>10.3f}{np.max(np.abs(pulls)):>10.2f}{max_rel_dev:>13.4f}")
+
+    with open(summary_path, "w") as summary_file:
+        summary_file.write("\n".join(lines) + "\n")
+    syncer.file_sync_storage.append(summary_path)
+    LOGGER.info("Wrote validation summary: %s", summary_path)
+
+
 def main() -> None:
     """Run the TFMC closure plotting workflow."""
     logging.basicConfig(level=logging.INFO, format="[%(levelname)s] %(message)s")
@@ -321,6 +375,8 @@ def main() -> None:
     truth_counts: dict[str, np.ndarray] = {}
     truth_sumw2: dict[str, np.ndarray] = {}
     pred_counts: dict[str, np.ndarray] = {}
+    residual_sumw2: dict[str, np.ndarray] = {}  # sum w^2 (y - pred)^2: sampling variance of (pred - truth)
+    event_counts: dict[str, np.ndarray] = {}  # unweighted events per bin, all classes
 
     for feature in plot_features:
         n_bins, x_min, x_max = PLOT_OPTS[feature]["binning"]
@@ -329,6 +385,8 @@ def main() -> None:
         truth_counts[feature] = np.zeros((n_bins, n_classes), dtype=np.float64)
         truth_sumw2[feature] = np.zeros((n_bins, n_classes), dtype=np.float64)
         pred_counts[feature] = np.zeros((n_bins, n_classes), dtype=np.float64)
+        residual_sumw2[feature] = np.zeros((n_bins, n_classes), dtype=np.float64)
+        event_counts[feature] = np.zeros(n_bins, dtype=np.float64)
 
     shard_counts = [len(getattr(loader, "base", loader)) for loader in loaders]
     n_shards = min(shard_counts)
@@ -413,7 +471,14 @@ def main() -> None:
             edges = bins[feature]
             values = X_all[:, col_idx]
 
+            event_counts[feature] += np.histogram(values, bins=edges)[0]
             for class_idx in range(n_classes):
+                hist_residual_sumw2, _ = np.histogram(
+                    values,
+                    bins=edges,
+                    weights=weights_sq * (y_all[:, class_idx] - pred[:, class_idx]) ** 2,
+                )
+                residual_sumw2[feature][:, class_idx] += hist_residual_sumw2
                 hist_truth, _ = np.histogram(
                     values,
                     bins=edges,
@@ -467,6 +532,10 @@ def main() -> None:
         )
 
         LOGGER.info("Wrote closure plots for %s", feature)
+
+    if not args.norm_plot:
+        write_validation_summary(args, job, model_dir, plot_dir, class_names, plot_features, truth_counts,
+                                 truth_sumw2, pred_counts, residual_sumw2, event_counts)
 
     copyIndexPHP(plot_dir)
     syncer.sync()

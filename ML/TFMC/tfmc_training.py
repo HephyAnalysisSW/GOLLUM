@@ -33,6 +33,7 @@ p.add_argument("--batch_size", type=int, default=None, help="Override batch size
 # plotting
 p.add_argument("--norm_plot", action="store_true", help="Only plot shapes.")
 p.add_argument("--plot_probability", action="store_true", help="Plot probabilities instead of DCR.")
+p.add_argument("--skip_closure", action="store_true", help="Do not run loss-curve and closure plots after training (done by the validate stage)")
 p.add_argument("--every", type=int, default=5, help="Plot every N epochs (default 5)")
 args = p.parse_args()
 
@@ -724,6 +725,9 @@ open(f"{model_dir}/done","w")
 # Plot loss curve at the end of training
 # Still updated consistently in the text file,
 # in case one wants to monitor loss during the training
+if args.skip_closure:
+    sys.exit(0)
+
 import subprocess
 repo_root = os.path.abspath(os.path.join(os.path.dirname(__file__), "../.."))
 
