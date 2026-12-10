@@ -333,7 +333,8 @@ def make_modification_plots(cfg, job, samples_mod, args, provider):
     if not feat_names:
         raise RuntimeError("Loader has no feature_names.")
 
-    plot_opts = getattr(samples_mod, "plot_options", DEFAULT_PLOT_OPTS)
+    # vars() bypasses samples_RunII.__getattr__, which raises ImportError for non-sample names
+    plot_opts = vars(samples_mod).get("plot_options", DEFAULT_PLOT_OPTS)
     plot_feats = [f for f in feat_names if f in plot_opts]
     if not plot_feats:
         raise RuntimeError("No plottable features (none of the job features are in plot_options).")
