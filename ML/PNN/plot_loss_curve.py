@@ -30,6 +30,8 @@ parser = ap.ArgumentParser(description="Generate loss curve plots from training 
 parser.add_argument("-r","--root-dir", required=True, help="Directory containing model subdirectories with loss_curve.txt files")
 parser.add_argument("-v","--version-prefix", required=True, help="Prefix for plot titles")
 
+parser.add_argument("-j","--jobs", nargs="+", default=None, help="Only plot these model subdirectories (job ids)")
+
 args = parser.parse_args()
 
 root_dir = args.root_dir
@@ -42,6 +44,12 @@ subdirs = sorted(
     d for d in os.listdir(root_dir)
     if os.path.isdir(os.path.join(root_dir, d))
 )
+
+if args.jobs is not None:
+    missing_jobs = sorted(set(args.jobs) - set(subdirs))
+    if missing_jobs:
+        raise RuntimeError(f"Requested jobs not found under {root_dir}: {missing_jobs}")
+    subdirs = [d for d in subdirs if d in args.jobs]
 
 if not subdirs:
     raise RuntimeError(f"No subfolders found under: {root_dir}")
