@@ -1,75 +1,54 @@
-import shlex, sys
+"""Write a CBE.next Slurm job array that runs RunImpactPlots.py step1 once per nuisance."""
 import os
+import shlex
+import sys
 
-gollum_dir = os.getcwd()
-if os.path.basename(gollum_dir) == 'fit':
-    gollum_dir = os.path.dirname(gollum_dir)
+gollum_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+conda_env = "/groups/hephy/cms/robert.schoefbeck/conda/envs/hephy-ml-gpu-2"
 
-user = os.environ['USER']
 
-def get_base_command():
+def get_base_command() -> str:
+    """Return the current command line, without --prepareSlurmJobs, shell-quoted."""
     argv = [a for a in sys.argv if a != "--prepareSlurmJobs"]
     return " ".join(shlex.quote(a) for a in argv)
 
-def get_nuisance_names(hyp):
-    return [p.name for p in hyp.nuisances]
 
-def write_nuisance_list(names, outdir):
-    path = os.path.join(outdir, "nuisance_list.txt")
-    with open(path, "w") as f:
-        for n in names:
-            f.write(n + "\n")
-    return path
+def prepare_slurm_jobs(nuisance_names: list[str], base_cmd: str, base: str, version: str) -> str:
+    """Write nuisance_list.txt and submit_impacts.slurm (one array task per nuisance); return the script path."""
+    outdir = os.path.join(gollum_dir, "slurm", base, version)
+    # Slurm opens the --output/--error files before the script runs, so logs/ must exist at submission.
+    os.makedirs(os.path.join(outdir, "logs"), exist_ok=True)
 
-def write_task_runner(outdir, base_cmd, custom_conda_path = None):
+    nuisance_list = os.path.join(outdir, "nuisance_list.txt")
+    with open(nuisance_list, "w") as f:
+        f.write("\n".join(nuisance_names) + "\n")
 
-    path = os.path.join(outdir, "run_task.sh")
-    with open(path, "w") as f:
-        f.write("#!/bin/bash \n")
-        if custom_conda_path:
-            f.write(f"source {custom_conda_path}")
-        
-        f.write(f"""
-conda activate /groups/hephy/cms/robert.schoefbeck/conda/envs/hephy-ml-gpu-2
-cd {gollum_dir}
-
-NUISANCE=$(sed -n "$((SLURM_ARRAY_TASK_ID+1))p" {outdir}/nuisance_list.txt)
-
-python {base_cmd}  --nuisanceForImpacts "$NUISANCE"
-""")
-    os.chmod(path, 0o755)
-    return path
-
-def write_slurm_script(outdir, n_tasks):
-    path = os.path.join(outdir, "submit_impacts.slurm")
-    with open(path, "w") as f:
+    slurm_script = os.path.join(outdir, "submit_impacts.slurm")
+    with open(slurm_script, "w") as f:
         f.write(f"""#!/bin/bash
-#SBATCH --job-name=fit-impacts
-#SBATCH --array=0-{n_tasks-1}
+#SBATCH --job-name=impacts-{base}
+#SBATCH --partition=c
+#SBATCH --qos=rapid
+#SBATCH --time=01:00:00
+#SBATCH --array=0-{len(nuisance_names) - 1}
+#SBATCH --ntasks=1
 #SBATCH --cpus-per-task=4
-#SBATCH --mem-per-cpu=8G
-#SBATCH --time=08:00:00
-#SBATCH --output=logs/impact_%a.out
-#SBATCH --error=logs/impact_%a.err
+#SBATCH --mem-per-cpu=16G
+#SBATCH --output={outdir}/logs/%x-%A_%a.out
+#SBATCH --error={outdir}/logs/%x-%A_%a.err
 
-mkdir -p logs
+eval "$(conda shell.bash hook)"
+conda activate {conda_env}
+set -euo pipefail
+export OMP_NUM_THREADS=$SLURM_CPUS_PER_TASK
 
-bash "run_task.sh"
+NUISANCE=$(sed -n "$((SLURM_ARRAY_TASK_ID + 1))p" {nuisance_list})
+echo "Array task $SLURM_ARRAY_TASK_ID: nuisance $NUISANCE"
+
+cd {shlex.quote(os.getcwd())}
+srun python {base_cmd} --nuisanceForImpacts "$NUISANCE"
 """)
-    return path
 
-import os
-
-def prepare_slurm_jobs(hyp_for_fit, base_cmd, base, version, conda_path = None):
-    outdir = os.path.join(gollum_dir,"slurm", base, version)
-    os.makedirs(outdir, exist_ok=True)
-
-    nuisances = get_nuisance_names(hyp_for_fit)
-
-    write_nuisance_list(nuisances, outdir)
-    write_task_runner(outdir, base_cmd, conda_path)
-    slurm_script = write_slurm_script(outdir, len(nuisances))
-
-    print(f"Prepared {len(nuisances)} Slurm tasks in {outdir}")
-    print(f"Submit (inside {outdir}) with:")
-    print("  sbatch submit_impacts.slurm")
+    print(f"Prepared {len(nuisance_names)} array tasks in {outdir}")
+    print(f"Submit with:\n  sbatch {slurm_script}")
+    return slurm_script

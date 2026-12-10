@@ -1650,7 +1650,7 @@ class N2LL:
         self._asimov_T.clear()
 
         if not self._asimov_active:
-            raise RuntimeError("You've provided an Asimov hypothesis, but it's the same as the generation point.")
+            logger.warning("You've provided an Asimov hypothesis, but it's the same as the generation point.")
 
         # Precompute per region
         for R in self.regions:
